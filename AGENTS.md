@@ -112,6 +112,8 @@ End-to-end walkthrough: [docs/howto-ios-testing-with-gstack.md](docs/howto-ios-t
 ```text
 bun install              # install dependencies
 bun run doctor           # report prerequisites and portable capabilities
+bun run install:gstack -- --host all --dry-run  # canonical portable installer
+bun run uninstall:gstack -- --host codex --scope user  # ownership-safe removal
 bun run test:static      # fast Stage 1/2 unit validation
 bun run test             # reviewed portable core; Windows verified, Linux CI pending
 bun run test:windows     # broader curated Windows-safe suite
@@ -141,6 +143,8 @@ native-Windows compatible; see `docs/PORTING-PLAN.md`.
 - The current Windows CI lane is a curated subset. Do not interpret it as full
   Windows parity; expand it as portable entry points replace POSIX-bound surfaces.
 - Build and test command contracts are documented in `docs/portable-build.md`.
+- Portable installation, repair, manifest ownership, and removal are documented
+  in `docs/portable-install.md`. Root `setup` is the legacy compatibility path.
 
 ## Key conventions
 

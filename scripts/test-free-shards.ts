@@ -122,7 +122,7 @@ const KNOWN_WINDOWS_INCOMPATIBLE: Array<{ file: string; reason: string; ownerSta
 
 export interface PortableCoreCategory { name: string; pattern: RegExp; rationale: string; }
 export const PORTABLE_CORE_CATEGORIES: readonly PortableCoreCategory[] = [
-  { name: 'foundations', pattern: /^(?:test\/(?:runtime-primitives|portable-orchestration|test-free-shards)\.test\.ts|browse\/test\/platform\.test\.ts)$/, rationale: 'cross-platform runtime and orchestration foundations' },
+  { name: 'foundations', pattern: /^(?:test\/(?:runtime-primitives|portable-orchestration|portable-installer|installer-(?:security|link|cli)|test-free-shards)\.test\.ts|browse\/test\/platform\.test\.ts)$/, rationale: 'cross-platform runtime, orchestration, and installer foundations' },
   { name: 'generation-and-parser', pattern: /^test\/(?:catalog-(?:mode-full|trim)|discover-section-templates|gen-skill-docs-(?:idempotency|out-dir)|skill-parser|writing-style-resolver|resolvers-gbrain-put-rewrite)\.test\.ts$/, rationale: 'shell-neutral generator, parser, and resolver behavior' },
   { name: 'redaction', pattern: /^(?:test\/(?:document-skills-redaction|redact-(?:doc-resolver|engine(?:-autoredact)?|pattern-lint)|ship-template-redaction)\.test\.ts|browse\/test\/proxy-redact\.test\.ts)$/, rationale: 'pure TypeScript security and redaction logic' },
   { name: 'portable-config', pattern: /^browse\/test\/proxy-config\.test\.ts$/, rationale: 'platform-neutral configuration parsing' },

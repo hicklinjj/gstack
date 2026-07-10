@@ -1,5 +1,19 @@
 # Cross-platform porting plan
 
+## Stage 3: portable installer and host adapters
+
+The canonical static installer is now `bun run install:gstack`, with explicit
+Claude/Codex adapters, user/project scopes, copy/link/automatic modes, a shared
+dry-run plan, and versioned ownership manifests. Native Windows uses copy mode
+when automatic link capability is unavailable; Linux supports planned and real
+file links. Validation, repair, stale-owned cleanup, and uninstall never infer
+ownership from filenames and preserve unknown host files.
+
+Root `setup` remains the labeled legacy compatibility path for historical Bash
+migrations, optional prerequisite installation, skill-prefix transitions, and
+consent-based Claude hook configuration. Porting the broader `bin/` layer and
+historical migrations remains outside Stage 3. See `docs/portable-install.md`.
+
 ## Scope and architecture
 
 This audit is foundation work. It does not convert individual skills, redesign the browser daemon, or change runtime behavior.

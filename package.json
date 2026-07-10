@@ -41,6 +41,8 @@
     "test:gemini:all": "EVALS=1 EVALS_ALL=1 bun test test/gemini-e2e.test.ts",
     "skill:check": "bun run scripts/skill-check.ts",
     "doctor": "bun run scripts/doctor.ts",
+    "install:gstack": "bun run scripts/install-gstack.ts",
+    "uninstall:gstack": "bun run scripts/install-gstack.ts --uninstall",
     "dev:skill": "bun run scripts/dev-skill.ts",
     "start": "bun run browse/src/server.ts",
     "eval:bg": "bin/gstack-detach --label evals --lock gstack-evals --timeout 5400 -- bun run test:evals",

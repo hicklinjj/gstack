@@ -1,0 +1,6 @@
+import { afterEach, expect, test } from "bun:test";
+import * as fs from "fs"; import * as os from "os"; import * as path from "path";
+import { createInstallPlans } from "../lib/installer";
+const temps: string[] = []; const temp = (name: string) => { const value = fs.mkdtempSync(path.join(os.tmpdir(), `gstack-link-${name}-`)); temps.push(value); return value; };
+afterEach(() => { for (const value of temps.splice(0)) fs.rmSync(value, { recursive: true, force: true }); });
+test("native link or junction cannot redirect an installer write outside its root", () => { const sourceRoot = temp("source"); fs.writeFileSync(path.join(sourceRoot, "VERSION"), "1"); const skill = path.join(sourceRoot, ".agents", "skills", "gstack-alpha"); fs.mkdirSync(skill, { recursive: true }); fs.writeFileSync(path.join(skill, "SKILL.md"), "A"); const targetRoot = temp("target"); const outside = temp("outside"); try { fs.symlinkSync(outside, path.join(targetRoot, "gstack-alpha"), process.platform === "win32" ? "junction" : "dir"); } catch { console.warn(`SKIP: native ${process.platform} link capability unavailable`); return; } expect(() => createInstallPlans({ action: "install", hosts: ["codex"], scope: "user", mode: "copy", sourceRoot, targetRoot })).toThrow("Link or junction"); expect(fs.readdirSync(outside)).toEqual([]); });
