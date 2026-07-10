@@ -43,15 +43,25 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
+import { discoverExecutable } from "../lib/runtime";
 
-const gbrainPath = spawnSync("which", ["gbrain"], { encoding: "utf-8" }).stdout.trim();
+// This is an optional integration with the separately installed gbrain CLI,
+// not gstack's TypeScript sync orchestrator. Resolve it without invoking a
+// POSIX shell command, and require a launch policy supported on this platform.
+const gbrainResolution = discoverExecutable("gbrain");
+const gbrainPath =
+  gbrainResolution.status === "found" && gbrainResolution.launch.mode === "direct"
+    ? gbrainResolution.path
+    : "";
 const gbrainAvailable = gbrainPath.length > 0;
 const voyageKey = process.env.VOYAGE_API_KEY?.trim() ?? "";
 const voyageKeyPresent = voyageKey.length > 0;
 
 const shouldRun = gbrainAvailable && voyageKeyPresent;
 const skipReason = !gbrainAvailable
-  ? "gbrain not on PATH"
+  ? gbrainResolution.status === "found"
+    ? `gbrain is not directly launchable on ${process.platform}: ${gbrainResolution.launch.reason}`
+    : "directly launchable gbrain executable not found in trusted PATH"
   : !voyageKeyPresent
     ? "VOYAGE_API_KEY not set (real Voyage API calls required)"
     : "";
@@ -144,7 +154,7 @@ function runGbrain(s: SandboxEnv, args: string[], opts: { timeout?: number } = {
   // from inside the gstack worktree, it picks up the worktree's
   // `.gbrain-source` pin and tries to sync that source too — which won't
   // exist in the sandbox PGLite, and the resulting "not found" exits 1.
-  return spawnSync("gbrain", args, {
+  return spawnSync(gbrainPath, args, {
     encoding: "utf-8",
     env: gbrainEnv(s),
     cwd: s.root,

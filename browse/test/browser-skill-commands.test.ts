@@ -19,6 +19,7 @@ import {
   spawnSkill,
   buildSpawnEnv,
   parseSkillRunArgs,
+  resolveTrustedBunExecutable,
 } from '../src/browser-skill-commands';
 import { readBrowserSkill, type TierPaths } from '../src/browser-skills';
 
@@ -212,7 +213,9 @@ describe('buildSpawnEnv', () => {
   it('untrusted: PATH is minimal (no /test/bin override)', () => {
     const env = buildSpawnEnv({ trusted: false, port: 1234, skillToken: 'tok' });
     expect(env.PATH).not.toContain('/test/bin');
-    expect(env.PATH).toMatch(/\/(usr\/local\/)?bin/);
+    expect(env.PATH).toBe(process.platform === 'win32'
+      ? `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32`
+      : '/usr/local/bin:/usr/bin:/bin');
   });
 
   it('untrusted: injects GSTACK_PORT + GSTACK_SKILL_TOKEN', () => {
@@ -245,6 +248,53 @@ describe('buildSpawnEnv', () => {
   });
 });
 
+describe('trusted Bun resolution', () => {
+  it('Bun-hosted parent reuses an actual Bun interpreter path', () => {
+    const result = resolveTrustedBunExecutable({
+      execPath: process.execPath,
+      isBunRuntime: true,
+      env: { PATH: '' },
+    });
+    expect(result).toEqual({ status: 'found', path: process.execPath, source: 'bun-parent' });
+  });
+
+  it('Node-hosted parent discovers Bun from the trusted parent PATH', () => {
+    const result = resolveTrustedBunExecutable({
+      execPath: process.platform === 'win32' ? 'C:\\Program Files\\nodejs\\node.exe' : '/usr/bin/node',
+      isBunRuntime: false,
+      env: {
+        PATH: path.dirname(process.execPath),
+        PATHEXT: process.env.PATHEXT,
+      },
+    });
+    expect(result).toEqual({ status: 'found', path: process.execPath, source: 'trusted-path' });
+  });
+
+  it('explicit trusted runtime wins over an attacker-controlled PATH', () => {
+    const attackerDir = path.join(tmpRoot, 'attacker');
+    fs.mkdirSync(attackerDir);
+    fs.writeFileSync(path.join(attackerDir, process.platform === 'win32' ? 'bun.exe' : 'bun'), 'fake');
+    const result = resolveTrustedBunExecutable({
+      explicitPath: process.execPath,
+      env: { PATH: attackerDir, PATHEXT: '.EXE' },
+    });
+    expect(result).toEqual({ status: 'found', path: process.execPath, source: 'explicit' });
+  });
+
+  it('missing trusted Bun returns structured actionable detail', () => {
+    const result = resolveTrustedBunExecutable({
+      execPath: process.platform === 'win32' ? 'C:\\node\\node.exe' : '/usr/bin/node',
+      isBunRuntime: false,
+      env: { PATH: '', PATHEXT: '.EXE' },
+    });
+    expect(result.status).toBe('not-found');
+    if (result.status === 'not-found') {
+      expect(result.message).toMatch(/trusted Bun executable/i);
+      expect(result.searched).toEqual([]);
+    }
+  });
+});
+
 // ─── Spawn integration ──────────────────────────────────────────
 //
 // Tests below shell out to `bun run` against a synthesized script.ts, so they
@@ -260,10 +310,11 @@ describe.skipIf(SKIP_SPAWN)('spawnSkill: lifecycle', () => {
     const skill = readBrowserSkill('echo-skill', tiers)!;
     const result = await spawnSkill({
       skill,
-      skillArgs: ['hello'],
+      skillArgs: ['hello with spaces'],
       trusted: true,
       timeoutSeconds: 30,
       port: 9999,
+      bunExecutable: process.execPath,
     });
     expect(result.exitCode).toBe(0);
     expect(result.timedOut).toBe(false);
@@ -271,7 +322,7 @@ describe.skipIf(SKIP_SPAWN)('spawnSkill: lifecycle', () => {
     const parsed = JSON.parse(result.stdout);
     expect(parsed.ok).toBe(true);
     // Only --timeout filtering happens; -- is preserved by Bun.
-    expect(parsed.args).toContain('hello');
+    expect(parsed.args).toContain('hello with spaces');
     // Token revoked: nothing left in the registry for this client.
     expect(listTokens().filter(t => t.clientId.startsWith('skill:echo-skill:'))).toEqual([]);
   });
@@ -294,6 +345,7 @@ describe.skipIf(SKIP_SPAWN)('spawnSkill: lifecycle', () => {
       const skill = readBrowserSkill('env-probe', tiers)!;
       const result = await spawnSkill({
         skill, skillArgs: [], trusted: false, timeoutSeconds: 30, port: 4242,
+        bunExecutable: process.execPath,
       });
       expect(result.exitCode).toBe(0);
       const parsed = JSON.parse(result.stdout);
@@ -326,6 +378,7 @@ describe.skipIf(SKIP_SPAWN)('spawnSkill: lifecycle', () => {
       const skill = readBrowserSkill('env-trusted', tiers)!;
       const result = await spawnSkill({
         skill, skillArgs: [], trusted: true, timeoutSeconds: 30, port: 9999,
+        bunExecutable: process.execPath,
       });
       const parsed = JSON.parse(result.stdout);
       expect(parsed.home).toBe('/Users/test-user');
@@ -348,6 +401,7 @@ describe.skipIf(SKIP_SPAWN)('spawnSkill: lifecycle', () => {
     const skill = readBrowserSkill('sleeper', tiers)!;
     const result = await spawnSkill({
       skill, skillArgs: [], trusted: true, timeoutSeconds: 1, port: 9999,
+      bunExecutable: process.execPath,
     });
     expect(result.timedOut).toBe(true);
     expect(result.exitCode).toBe(124);
@@ -362,6 +416,7 @@ describe.skipIf(SKIP_SPAWN)('spawnSkill: lifecycle', () => {
     const skill = readBrowserSkill('crasher', tiers)!;
     const result = await spawnSkill({
       skill, skillArgs: [], trusted: true, timeoutSeconds: 5, port: 9999,
+      bunExecutable: process.execPath,
     });
     expect(result.exitCode).toBe(7);
     expect(result.timedOut).toBe(false);
@@ -377,8 +432,35 @@ describe.skipIf(SKIP_SPAWN)('spawnSkill: lifecycle', () => {
     const skill = readBrowserSkill('flood', tiers)!;
     const result = await spawnSkill({
       skill, skillArgs: [], trusted: true, timeoutSeconds: 10, port: 9999,
+      bunExecutable: process.execPath,
     });
     expect(result.truncated).toBe(true);
     expect(result.stdout.length).toBeLessThanOrEqual(1024 * 1024);
   }, 10_000);
+
+  it('missing explicit Bun fails before spawn with a structured error', async () => {
+    const dir = makeSkillDir(tiers.bundled, 'no-runtime',
+      'name: no-runtime\nhost: x.com',
+      `console.log('must not run');`,
+    );
+    const skill = readBrowserSkill('no-runtime', tiers)!;
+    const missing = path.join(tmpRoot, 'missing', process.platform === 'win32' ? 'bun.exe' : 'bun');
+    try {
+      await spawnSkill({
+        skill, skillArgs: [], trusted: false, timeoutSeconds: 5, port: 9999,
+        bunExecutable: missing,
+      });
+      throw new Error('expected spawnSkill to reject');
+    } catch (error) {
+      expect((error as Error & { code?: string }).code).toBe('GSTACK_BUN_NOT_FOUND');
+      expect((error as Error).message).toContain(missing);
+    }
+    expect(listTokens().filter(t => t.clientId.startsWith('skill:no-runtime:'))).toEqual([]);
+  });
+
+  it('uses an argument array and explicitly disables shell execution', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'browser-skill-commands.ts'), 'utf-8');
+    expect(source).toContain("spawnProcess(bun.path, ['run', scriptPath, '--', ...opts.skillArgs]");
+    expect(source).toContain('shell: false');
+  });
 });

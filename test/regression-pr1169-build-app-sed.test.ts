@@ -22,9 +22,15 @@ import { spawnSync } from "node:child_process";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const SCRIPT = path.join(ROOT, "scripts/build-app.sh");
+// Runtime probes exercise Bash/POSIX utility semantics from the macOS release
+// packaging script. Static regression coverage below remains portable.
+const HAS_POSIX_RELEASE_RUNTIME =
+  process.platform !== "win32" && Bun.which("bash") !== null && Bun.which("sed") !== null;
 
 describe("PR #1169 bug #2: build-app.sh sed escape for $APP_NAME", () => {
-  test("escape sequence produces sed-safe output for `&`, `/`, `\\` in APP_NAME", () => {
+  test.skipIf(!HAS_POSIX_RELEASE_RUNTIME)(
+    "escape sequence produces sed-safe output for `&`, `/`, `\\` in APP_NAME [requires Bash + POSIX sed; full POSIX/release suite]",
+    () => {
     // Mirror the script's escape sequence and run it in isolation against a
     // hostile name. The escape sequence at line ~98 is:
     //   APP_NAME_SED_ESCAPED=$(printf '%s' "$APP_NAME" | sed 's/[&/\]/\\&/g')
@@ -62,7 +68,8 @@ describe("PR #1169 bug #2: build-app.sh sed escape for $APP_NAME", () => {
       expect(result.stdout).toBe(appName);
       expect(result.stderr).toBe("");
     }
-  });
+    },
+  );
 
   test("script body still routes APP_NAME through the escape helper before sed", () => {
     // Belt-and-braces static check: the rebrand block must contain BOTH the
@@ -115,7 +122,9 @@ describe("PR #1169 bug #3: build-app.sh DMG_TMP mktemp failure guard", () => {
     expect(cpIdx).toBeGreaterThan(validationIdx);
   });
 
-  test("runtime: escape function refuses to leave DMG_TMP empty (fake-mktemp PATH stub)", () => {
+  test.skipIf(!HAS_POSIX_RELEASE_RUNTIME)(
+    "runtime: escape function refuses to leave DMG_TMP empty [requires Bash + POSIX filesystem utilities; full POSIX/release suite]",
+    () => {
     // Codex strongly preferred runtime testing here. The full build-app.sh
     // depends on xcrun/hdiutil/PlistBuddy — too heavy for CI. Instead, we
     // extract just the failure-guard shape and run it with a fake mktemp
@@ -157,5 +166,6 @@ describe("PR #1169 bug #3: build-app.sh DMG_TMP mktemp failure guard", () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toMatch(/mktemp -d failed|invalid path/);
     expect(result.stderr).not.toMatch(/REACHED_CP_BLOCK_WHICH_IS_THE_BUG/);
-  });
+    },
+  );
 });

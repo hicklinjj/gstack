@@ -16,8 +16,9 @@
 import { describe, test, expect } from 'bun:test';
 import * as fs from 'fs';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 
-const ROOT = path.resolve(new URL(import.meta.url).pathname, '..', '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const RUNNERS = [
   'test/helpers/session-runner.ts',
@@ -31,12 +32,38 @@ function read(rel: string): string {
   return fs.readFileSync(path.join(ROOT, rel), 'utf-8');
 }
 
+function runnerWiringViolations(src: string): string[] {
+  const violations: string[] = [];
+  if (!src.includes('hermeticChildEnv(')) violations.push('missing hermeticChildEnv call');
+  if (!src.includes("from './hermetic-env'")) violations.push('missing hermetic-env import');
+  if (src.includes('...process.env')) violations.push('raw process.env spread');
+  return violations;
+}
+
 describe('hermetic wiring tripwire', () => {
   test('every runner builds its child env via hermeticChildEnv()', () => {
     for (const rel of RUNNERS) {
       const src = read(rel);
-      expect(src.includes('hermeticChildEnv(') ).toBe(true);
-      expect(src.includes("from './hermetic-env'")).toBe(true);
+      expect(runnerWiringViolations(src)).not.toContain('missing hermeticChildEnv call');
+      expect(runnerWiringViolations(src)).not.toContain('missing hermetic-env import');
+    }
+  });
+
+  test('scanner catches bypasses without treating Stage 2 orchestration as a runner', () => {
+    expect(runnerWiringViolations("import { spawn } from 'child_process';\nspawn('claude', [], { env: process.env });"))
+      .toContain('missing hermeticChildEnv call');
+    expect(runnerWiringViolations("import { hermeticChildEnv } from './hermetic-env';\nspawn('claude', [], { env: { ...process.env } });"))
+      .toContain('raw process.env spread');
+    expect(RUNNERS).not.toContain('scripts/build.ts');
+    expect(RUNNERS).not.toContain('scripts/test-suite.ts');
+    expect(RUNNERS).not.toContain('scripts/doctor.ts');
+  });
+
+  test('runner paths resolve identically from POSIX and Windows separators', () => {
+    const canonical = (value: string) => value.replace(/\\/g, '/');
+    for (const rel of RUNNERS) {
+      expect(canonical(rel.replace(/\//g, '\\'))).toBe(canonical(rel));
+      expect(fs.existsSync(path.join(ROOT, ...canonical(rel).split('/')))).toBe(true);
     }
   });
 

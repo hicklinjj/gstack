@@ -31,7 +31,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { spawnSync } from 'child_process';
+import { optionalEnv, type Environment } from '../../../lib/runtime/environment.ts';
 
 interface HookStdin {
   tool_name?: string;
@@ -122,22 +122,22 @@ export function isErrorResponse(response: unknown): boolean {
   return false;
 }
 
-/** Resolve SESSION_KIND via the shared helper (same classification the preamble
- *  echoes). Falls back to 'interactive' (degrade-safe) on any failure. */
-export function sessionKind(cwd?: string): 'spawned' | 'headless' | 'interactive' {
-  try {
-    const here = path.dirname(new URL(import.meta.url).pathname);
-    const bin = path.resolve(here, '..', '..', '..', 'bin', 'gstack-session-kind');
-    const res = spawnSync(bin, [], {
-      encoding: 'utf-8',
-      timeout: 3000,
-      cwd: cwd && fs.existsSync(cwd) ? cwd : undefined,
-    });
-    const out = (res.stdout || '').trim();
-    if (out === 'spawned' || out === 'headless' || out === 'interactive') return out;
-  } catch (e) {
-    logHookError(`sessionKind failed: ${(e as Error).message}`);
-  }
+/** Classify SESSION_KIND using the same precedence as bin/gstack-session-kind.
+ *  Keeping this in-process makes the TypeScript hook portable; the registered
+ *  extensionless Bash hook remains only a compatibility wrapper around this file. */
+export function sessionKind(
+  env: Environment = process.env,
+  platform: NodeJS.Platform = process.platform,
+): 'spawned' | 'headless' | 'interactive' {
+  const present = (name: string) => optionalEnv(name, env, {}, platform) !== undefined;
+  if (present('OPENCLAW_SESSION')) return 'spawned';
+  if (present('GSTACK_HEADLESS')) return 'headless';
+  if (
+    present('CONDUCTOR_WORKSPACE_PATH') ||
+    present('CONDUCTOR_PORT') ||
+    optionalEnv('CLAUDE_CODE_ENTRYPOINT', env, {}, platform) === 'cli'
+  ) return 'interactive';
+  if (present('CI') || present('GITHUB_ACTIONS')) return 'headless';
   return 'interactive';
 }
 
@@ -189,7 +189,7 @@ async function main(): Promise<void> {
 
   if (!isErrorResponse(stdin.tool_response)) return defer();
 
-  inject(directiveFor(sessionKind(stdin.cwd)));
+  inject(directiveFor(sessionKind()));
 }
 
 // Only run the stdin→stdout pipeline when executed as a hook, not when imported

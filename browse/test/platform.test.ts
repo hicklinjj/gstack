@@ -1,4 +1,5 @@
 import { describe, test, expect } from 'bun:test';
+import * as path from 'path';
 import { TEMP_DIR, isPathWithin, IS_WINDOWS } from '../src/platform';
 
 describe('platform constants', () => {
@@ -15,23 +16,26 @@ describe('platform constants', () => {
 
 describe('isPathWithin', () => {
   test('path inside directory returns true', () => {
-    expect(isPathWithin('/tmp/foo', '/tmp')).toBe(true);
+    const dir = path.resolve('tmp-fixture');
+    expect(isPathWithin(path.join(dir, 'foo'), dir)).toBe(true);
   });
 
   test('path outside directory returns false', () => {
-    expect(isPathWithin('/etc/foo', '/tmp')).toBe(false);
+    expect(isPathWithin(path.resolve('other', 'foo'), path.resolve('tmp-fixture'))).toBe(false);
   });
 
   test('exact match returns true', () => {
-    expect(isPathWithin('/tmp', '/tmp')).toBe(true);
+    const dir = path.resolve('tmp-fixture');
+    expect(isPathWithin(dir, dir)).toBe(true);
   });
 
   test('partial prefix does not match (path traversal)', () => {
     // /tmp-evil should NOT match /tmp
-    expect(isPathWithin('/tmp-evil/foo', '/tmp')).toBe(false);
+    expect(isPathWithin(path.resolve('tmp-fixture-evil', 'foo'), path.resolve('tmp-fixture'))).toBe(false);
   });
 
   test('nested path returns true', () => {
-    expect(isPathWithin('/tmp/a/b/c', '/tmp')).toBe(true);
+    const dir = path.resolve('tmp-fixture');
+    expect(isPathWithin(path.join(dir, 'a', 'b', 'c'), dir)).toBe(true);
   });
 });

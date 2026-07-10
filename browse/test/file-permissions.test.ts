@@ -76,6 +76,9 @@ describe('restrictDirectoryPermissions', () => {
     const d = path.join(tmpDir, 'subdir');
     fs.mkdirSync(d);
     expect(() => restrictDirectoryPermissions(d)).not.toThrow();
+    const probe = path.join(d, 'still-writable');
+    fs.writeFileSync(probe, 'ok');
+    expect(fs.readFileSync(probe, 'utf8')).toBe('ok');
   });
 });
 

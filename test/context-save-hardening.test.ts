@@ -19,6 +19,11 @@ import * as path from 'path';
 import * as os from 'os';
 
 const ROOT = path.resolve(import.meta.dir, '..');
+const HAS_BASH_CONTEXT_RUNTIME = process.platform !== 'win32' && Bun.which('bash') !== null;
+const bashDescribe = describe.skipIf(!HAS_BASH_CONTEXT_RUNTIME);
+if (!HAS_BASH_CONTEXT_RUNTIME) {
+  console.log('[context-save-hardening] SKIP: requires Bash context-save runtime; command migration stage');
+}
 
 // The exact sanitize+collision bash used by context-save/SKILL.md Step 4.
 // Kept in sync with context-save/SKILL.md.tmpl. If the template changes
@@ -74,7 +79,7 @@ function parseKV(stdout: string): Record<string, string> {
 
 // ─── Title sanitizer ───────────────────────────────────────────────────────
 
-describe('context-save: title sanitizer', () => {
+bashDescribe('context-save: title sanitizer', () => {
   let tmp: string;
   beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ctx-san-')); });
   afterEach(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
@@ -175,7 +180,7 @@ describe('context-save: title sanitizer', () => {
 
 // ─── Filename collision handling ───────────────────────────────────────────
 
-describe('context-save: filename collision', () => {
+bashDescribe('context-save: filename collision', () => {
   let tmp: string;
   beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ctx-col-')); });
   afterEach(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
@@ -234,7 +239,7 @@ describe('context-save: filename collision', () => {
 
 // ─── Restore flow: head-20 cap + empty-set ─────────────────────────────────
 
-describe('context-restore: find + sort + head cap', () => {
+bashDescribe('context-restore: find + sort + head cap', () => {
   let tmp: string;
   beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ctx-rest-')); });
   afterEach(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
@@ -314,7 +319,7 @@ describe('context-restore: find + sort + head cap', () => {
 
 // ─── Migration HOME guard ──────────────────────────────────────────────────
 
-describe('migration v1.1.3.0: HOME guard', () => {
+bashDescribe('migration v1.1.3.0: HOME guard', () => {
   let tmp: string;
   const MIGRATION = path.join(ROOT, 'gstack-upgrade', 'migrations', 'v1.1.3.0.sh');
 

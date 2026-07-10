@@ -157,6 +157,21 @@ const OUT_DIR: string | null = (() => {
   return path.resolve(val);
 })();
 
+// --output-root is the hermetic/test counterpart to --out-dir. It redirects
+// every generated artifact for every host while leaving generated content
+// unchanged (notably, it does not rewrite Claude section references).
+const OUTPUT_ROOT_ARG = process.argv.find(a => a.startsWith('--output-root'));
+const OUTPUT_ROOT: string | null = (() => {
+  if (!OUTPUT_ROOT_ARG) return null;
+  const val = OUTPUT_ROOT_ARG.includes('=')
+    ? OUTPUT_ROOT_ARG.split('=')[1]
+    : process.argv[process.argv.indexOf(OUTPUT_ROOT_ARG) + 1];
+  if (!val) throw new Error('--output-root requires a directory path');
+  if (OUT_DIR) throw new Error('--out-dir and --output-root are mutually exclusive');
+  return path.resolve(val);
+})();
+const GENERATED_ROOT = OUTPUT_ROOT || ROOT;
+
 /**
  * When rendering to an out-dir, repoint the literal section-base path at the
  * out-dir so section Reads resolve to the rendered copy, not the global install.
@@ -751,8 +766,8 @@ function processExternalHost(
   const hostConfig = getHostConfig(host);
 
   const name = externalSkillName(skillDir === '.' ? '' : skillDir, frontmatterName);
-  const outputDir = path.join(ROOT, hostConfig.hostSubdir, 'skills', name);
-  fs.mkdirSync(outputDir, { recursive: true });
+  const outputDir = path.join(GENERATED_ROOT, hostConfig.hostSubdir, 'skills', name);
+  if (!DRY_RUN) fs.mkdirSync(outputDir, { recursive: true });
   const outputPath = path.join(outputDir, 'SKILL.md');
 
   // Guard against symlink loops
@@ -787,9 +802,16 @@ function processExternalHost(
   // Config-driven: generate metadata (e.g., openai.yaml for Codex)
   if (hostConfig.generation.generateMetadata && !symlinkLoop) {
     const agentsDir = path.join(outputDir, 'agents');
-    fs.mkdirSync(agentsDir, { recursive: true });
     const shortDescription = condenseOpenAIShortDescription(extractedDescription);
-    fs.writeFileSync(path.join(agentsDir, 'openai.yaml'), generateOpenAIYaml(name, shortDescription));
+    const metadataPath = path.join(agentsDir, 'openai.yaml');
+    const metadata = generateOpenAIYaml(name, shortDescription);
+    if (DRY_RUN) {
+      const existing = fs.existsSync(metadataPath) ? fs.readFileSync(metadataPath, 'utf-8') : '';
+      if (existing !== metadata) throw new Error(`STALE: ${path.relative(GENERATED_ROOT, metadataPath)}`);
+    } else {
+      fs.mkdirSync(agentsDir, { recursive: true });
+      fs.writeFileSync(metadataPath, metadata);
+    }
   }
 
   return { content: result, outputPath, outputDir, symlinkLoop };
@@ -805,8 +827,8 @@ function processTemplate(tmplPath: string, host: Host = 'claude'): { outputPath:
 
   // --out-dir (Claude only): mirror the skill tree into the out-dir instead of
   // writing in place. External hosts compute their own paths below.
-  if (OUT_DIR && host === 'claude') {
-    outputPath = path.join(OUT_DIR, skillDir, path.basename(tmplPath).replace(/\.tmpl$/, ''));
+  if ((OUT_DIR || OUTPUT_ROOT) && host === 'claude') {
+    outputPath = path.join(OUT_DIR || GENERATED_ROOT, skillDir, path.basename(tmplPath).replace(/\.tmpl$/, ''));
   }
 
   // Extract name/description: name drives external skill naming + setup symlinks
@@ -916,10 +938,10 @@ function processSectionTemplate(
   const fileName = path.basename(sectionTmplPath).replace(/\.tmpl$/, '');
   let outputPath: string;
   if (host === 'claude') {
-    outputPath = path.join(OUT_DIR || ROOT, skillDir, 'sections', fileName);
+    outputPath = path.join(OUT_DIR || GENERATED_ROOT, skillDir, 'sections', fileName);
   } else {
     const externalName = externalSkillName(skillDir, parentName);
-    outputPath = path.join(ROOT, hostConfig.hostSubdir, 'skills', externalName, 'sections', fileName);
+    outputPath = path.join(GENERATED_ROOT, hostConfig.hostSubdir, 'skills', externalName, 'sections', fileName);
   }
   if (!DRY_RUN) fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   return { outputPath, content };
@@ -981,7 +1003,7 @@ for (const currentHost of hostsToRun) {
           voice_line: catalogParts.voiceLine,
         };
       }
-      const relOutput = path.relative(OUT_DIR || ROOT, outputPath);
+      const relOutput = path.relative(OUT_DIR || GENERATED_ROOT, outputPath);
 
       if (symlinkLoop) {
         console.log(`SKIPPED (symlink loop): ${relOutput}`);
@@ -996,7 +1018,7 @@ for (const currentHost of hostsToRun) {
       } else {
         // In-place writes land in existing dirs; --out-dir needs the mirrored
         // skill dir created first.
-        if (OUT_DIR) fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+        if (OUT_DIR || OUTPUT_ROOT) fs.mkdirSync(path.dirname(outputPath), { recursive: true });
         fs.writeFileSync(outputPath, content);
         console.log(`GENERATED: ${relOutput}`);
       }
@@ -1033,7 +1055,7 @@ for (const currentHost of hostsToRun) {
           currentHostConfig.generation.skipSkills.includes(sec.skillDir)) continue;
 
       const { outputPath, content } = processSectionTemplate(path.join(ROOT, sec.tmpl), sec.skillDir, currentHost);
-      const relOutput = path.relative(OUT_DIR || ROOT, outputPath);
+      const relOutput = path.relative(OUT_DIR || GENERATED_ROOT, outputPath);
 
       if (DRY_RUN) {
         const existing = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf-8') : '';
@@ -1044,6 +1066,7 @@ for (const currentHost of hostsToRun) {
           console.log(`FRESH: ${relOutput}`);
         }
       } else {
+        if (OUT_DIR || OUTPUT_ROOT) fs.mkdirSync(path.dirname(outputPath), { recursive: true });
         fs.writeFileSync(outputPath, content);
         console.log(`GENERATED: ${relOutput}`);
       }
@@ -1057,7 +1080,7 @@ for (const currentHost of hostsToRun) {
 
     // Generate gstack-lite and gstack-full for OpenClaw host
     if (currentHost === 'openclaw' && !DRY_RUN) {
-      const openclawDir = path.join(ROOT, 'openclaw');
+      const openclawDir = path.join(GENERATED_ROOT, 'openclaw');
       if (!fs.existsSync(openclawDir)) fs.mkdirSync(openclawDir, { recursive: true });
 
       const gstackLite = `# gstack-lite Planning Discipline
@@ -1133,7 +1156,8 @@ The orchestrator will persist the plan link to its own memory/knowledge store.
     // Skip the global proactive-suggestions.json in --out-dir mode: it lives at
     // a repo path (scripts/) and the dev workspace render doesn't need it.
     if (currentHost === 'claude' && CATALOG_MODE === 'trim' && Object.keys(proactiveAggregate).length > 0 && !DRY_RUN && !OUT_DIR) {
-      const proactivePath = path.join(ROOT, 'scripts', 'proactive-suggestions.json');
+      const proactivePath = path.join(GENERATED_ROOT, 'scripts', 'proactive-suggestions.json');
+      fs.mkdirSync(path.dirname(proactivePath), { recursive: true });
       // Sort keys alphabetically so the serialized JSON is identical across
       // machines regardless of filesystem-iteration order. Without this, CI
       // freshness checks fail when the local dev machine and CI runner
@@ -1216,7 +1240,7 @@ if (!DRY_RUN) {
 if (!DRY_RUN) {
   void (async () => {
     try {
-      const result = await writeLlmsTxt();
+      const result = await writeLlmsTxt({ outputPath: path.join(GENERATED_ROOT, 'gstack', 'llms.txt') });
       if (result.warnings.length > 0) {
         for (const w of result.warnings) console.error(`[gen-llms-txt] WARN: ${w}`);
       } else {

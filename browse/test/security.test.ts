@@ -4,11 +4,21 @@
  * sidebar-agent bun process. No ML, no network, no subprocess spawning.
  */
 
-import { describe, test, expect } from 'bun:test';
+import { describe, test, expect, afterAll } from 'bun:test';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import {
+import type { LayerSignal } from '../src/security';
+
+const originalGstackHome = process.env.GSTACK_HOME;
+const realSecurityDir = path.join(os.homedir(), '.gstack', 'security');
+const realStateSnapshot = ['attempts.jsonl', 'session-state.json', 'device-salt']
+  .map(name => path.join(realSecurityDir, name))
+  .map(file => [file, fs.existsSync(file) ? fs.readFileSync(file) : null] as const);
+const isolatedGstackHome = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack security state 雪-'));
+process.env.GSTACK_HOME = isolatedGstackHome;
+
+const {
   THRESHOLDS,
   combineVerdict,
   generateCanary,
@@ -22,8 +32,16 @@ import {
   extractDomain,
   buildTelemetrySpawnCommand,
   resolveBashBinary,
-  type LayerSignal,
-} from '../src/security';
+} = await import('../src/security');
+
+afterAll(() => {
+  for (const [file, before] of realStateSnapshot) {
+    expect(fs.existsSync(file) ? fs.readFileSync(file) : null).toEqual(before);
+  }
+  if (originalGstackHome === undefined) delete process.env.GSTACK_HOME;
+  else process.env.GSTACK_HOME = originalGstackHome;
+  fs.rmSync(isolatedGstackHome, { recursive: true, force: true });
+});
 
 // ─── Threshold constants ─────────────────────────────────────
 
@@ -270,7 +288,7 @@ describe('logAttempt', () => {
     });
     expect(ok).toBe(true);
 
-    const logPath = path.join(os.homedir(), '.gstack', 'security', 'attempts.jsonl');
+    const logPath = path.join(isolatedGstackHome, 'security', 'attempts.jsonl');
     const content = fs.readFileSync(logPath, 'utf8');
     const lines = content.split('\n').filter(Boolean);
     const last = JSON.parse(lines[lines.length - 1]);

@@ -142,7 +142,7 @@ describe('Source-level guard: terminal-agent', () => {
     expect(wsHandler).toContain('acceptedProtocol');
   });
 
-  test('lazy spawn: claude PTY is spawned in message handler, not on upgrade', () => {
+  test('lazy spawn: message frames reach the idempotent PTY helper, never the upgrade path', () => {
     // The whole point of lazy-spawn (codex finding #8) is that the WS
     // upgrade itself does NOT call spawnClaude. Spawn happens on first
     // message frame.
@@ -151,10 +151,18 @@ describe('Source-level guard: terminal-agent', () => {
       AGENT_SRC.indexOf("websocket: {"),
     );
     expect(upgradeBlock).not.toContain('spawnClaude(');
-    // Spawn must be invoked from the message handler (lazy on first byte).
+    // Both explicit start frames and first-byte binary input route through the
+    // shared idempotent helper from the message handler.
     const messageHandler = AGENT_SRC.slice(AGENT_SRC.indexOf('message(ws, raw)'));
-    expect(messageHandler).toContain('spawnClaude(');
+    expect(messageHandler).toContain('maybeSpawnPty(ws, session)');
     expect(messageHandler).toContain('!session.spawned');
+    // The helper, not the upgrade/message plumbing, owns the actual spawn.
+    const spawnHelper = AGENT_SRC.slice(
+      AGENT_SRC.indexOf('function maybeSpawnPty('),
+      AGENT_SRC.indexOf('function checkOrigin('),
+    );
+    expect(spawnHelper).toContain('if (session.spawned) return true');
+    expect(spawnHelper).toContain('spawnClaude(session.cols, session.rows');
   });
 
   test('process.on uncaughtException + unhandledRejection handlers exist', () => {

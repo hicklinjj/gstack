@@ -44,11 +44,11 @@ describe('package.json build scripts — POSIX shell compat (D-1460)', () => {
     expect(offending).toEqual([]);
   });
 
-  test('build script delegates .version writes to a shell script', () => {
-    // Bun rejects `( git ... ) > path/.version`.
+  test('default build delegates to the portable TypeScript orchestrator', () => {
     const build = PKG.scripts.build ?? '';
     expect(build).not.toMatch(/>\s*\S+\/\.version/);
-    expect(build).toBe('bash scripts/build.sh');
+    expect(build).toBe('bun run scripts/build.ts --mode=core');
+    expect(PKG.scripts['build:legacy']).toBe('bash scripts/build.sh');
     expect(BUILD_SCRIPT).toContain('bash scripts/write-version-files.sh');
   });
 });

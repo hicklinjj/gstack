@@ -2,14 +2,16 @@ import { describe, test, expect, beforeEach, beforeAll, afterAll } from 'bun:tes
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import {
-  buildFetchHandler,
-  __resetShuttingDown,
-  type ServerConfig,
-} from '../src/server';
+import * as os from 'os';
+import type { ServerConfig } from '../src/server';
 import { __resetRegistry } from '../src/token-registry';
 import { BrowserManager } from '../src/browser-manager';
 import { resolveConfig } from '../src/config';
+
+const originalBrowseStateFile = process.env.BROWSE_STATE_FILE;
+const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack terminal state 雪-'));
+process.env.BROWSE_STATE_FILE = path.join(testRoot, '.gstack', 'browse.json');
+const { buildFetchHandler, __resetShuttingDown } = await import('../src/server');
 
 // Tests for the v1.41+ ownsTerminalAgent flag.
 //
@@ -130,35 +132,20 @@ describe('buildFetchHandler ownsTerminalAgent gate', () => {
   // its terminal-port + terminal-internal-token + terminal-agent-pid live
   // where this test writes. Save + restore real-daemon file contents around
   // the whole suite so the test never clobbers a developer's running session.
-  let realPortBackup: string | null = null;
-  let realTokenBackup: string | null = null;
-  let realAgentRecordBackup: string | null = null;
+  const realStateDir = path.join(path.resolve(import.meta.dir, '..', '..'), '.gstack');
+  const realPaths = ['terminal-port', 'terminal-internal-token', 'terminal-agent-pid']
+    .map(name => path.join(realStateDir, name));
+  const realSnapshots = new Map(realPaths.map(p => [p, readIfExists(p)]));
 
   beforeAll(() => {
-    realPortBackup = readIfExists(PORT_FILE);
-    realTokenBackup = readIfExists(TOKEN_FILE);
-    realAgentRecordBackup = readIfExists(AGENT_RECORD_FILE);
+    expect(stateDir).toBe(path.dirname(process.env.BROWSE_STATE_FILE!));
+    expect(stateDir).not.toBe(realStateDir);
   });
 
   afterAll(() => {
-    if (realPortBackup !== null) {
-      fs.mkdirSync(stateDir, { recursive: true });
-      fs.writeFileSync(PORT_FILE, realPortBackup);
-    } else {
-      try { fs.unlinkSync(PORT_FILE); } catch {}
-    }
-    if (realTokenBackup !== null) {
-      fs.mkdirSync(stateDir, { recursive: true });
-      fs.writeFileSync(TOKEN_FILE, realTokenBackup);
-    } else {
-      try { fs.unlinkSync(TOKEN_FILE); } catch {}
-    }
-    if (realAgentRecordBackup !== null) {
-      fs.mkdirSync(stateDir, { recursive: true });
-      fs.writeFileSync(AGENT_RECORD_FILE, realAgentRecordBackup);
-    } else {
-      try { fs.unlinkSync(AGENT_RECORD_FILE); } catch {}
-    }
+    if (originalBrowseStateFile === undefined) delete process.env.BROWSE_STATE_FILE;
+    else process.env.BROWSE_STATE_FILE = originalBrowseStateFile;
+    fs.rmSync(testRoot, { recursive: true, force: true });
   });
 
   beforeEach(() => {
@@ -195,7 +182,8 @@ describe('buildFetchHandler ownsTerminalAgent gate', () => {
     // isProcessAlive sends signal 0; PID is the sentinel-dead PID, so the
     // probe returns false and no SIGTERM is sent.
     const probes = calls.filter(([pid, sig]) => pid === SENTINEL_DEAD_PID && sig === 0);
-    expect(probes.length).toBeGreaterThan(0);
+    if (process.platform === 'win32') expect(probes).toHaveLength(0); // Windows probes with tasklist.
+    else expect(probes.length).toBeGreaterThan(0);
     expect(terminationCalls(calls).length).toBe(0);
   });
 
@@ -210,23 +198,24 @@ describe('buildFetchHandler ownsTerminalAgent gate', () => {
     expect(readIfExists(TOKEN_FILE)).toBeNull();
     expect(readIfExists(AGENT_RECORD_FILE)).toBeNull();
     const probes = calls.filter(([pid, sig]) => pid === SENTINEL_DEAD_PID && sig === 0);
-    expect(probes.length).toBeGreaterThan(0);
+    if (process.platform === 'win32') expect(probes).toHaveLength(0); // Windows probes with tasklist.
+    else expect(probes.length).toBeGreaterThan(0);
   });
 
   test('4. CLI start() call site passes ownsTerminalAgent: true literally (static grep)', () => {
     // Resolves browse/src/server.ts relative to this test file so the test
     // works regardless of cwd. import.meta.url is the test file's URL.
-    const serverTsPath = path.resolve(
-      new URL(import.meta.url).pathname,
-      '..',
-      '..',
-      'src',
-      'server.ts',
-    );
+    const serverTsPath = path.resolve(import.meta.dir, '..', 'src', 'server.ts');
     const source = fs.readFileSync(serverTsPath, 'utf-8');
     // Match the call site inside start()'s buildFetchHandler({...}) literal.
     // The pattern looks for the trailing comma and trailing context so the
     // match cannot be satisfied by the JSDoc reference earlier in the file.
     expect(source).toMatch(/ownsTerminalAgent:\s*true,\s*\/\/\s*CLI spawns terminal-agent\.ts/);
+  });
+
+  test('5. isolated fixture leaves repository state untouched', () => {
+    for (const [realPath, before] of realSnapshots) {
+      expect(readIfExists(realPath)).toBe(before);
+    }
   });
 });

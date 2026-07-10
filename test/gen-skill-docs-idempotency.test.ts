@@ -16,10 +16,11 @@
  * catches a class of bugs that's invisible until CI fails.
  */
 
-import { describe, test, expect } from 'bun:test';
+import { describe, test, expect, afterEach } from 'bun:test';
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 
@@ -49,8 +50,20 @@ const STABLE_HOST_ALL_OUTPUTS = [
   '.gbrain/skills/gstack-ship/SKILL.md',
 ];
 
-function runGen(extraArgs: string[] = []): { exitCode: number; stderr: string } {
-  const result = spawnSync('bun', ['run', 'gen:skill-docs', ...extraArgs], {
+const tempRoots: string[] = [];
+
+afterEach(() => {
+  for (const root of tempRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
+function isolatedRoot(): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack gen Unicode 雪-'));
+  tempRoots.push(root);
+  return root;
+}
+
+function runGen(outputRoot: string, extraArgs: string[] = []): { exitCode: number; stderr: string } {
+  const result = spawnSync('bun', ['run', 'gen:skill-docs', '--output-root', outputRoot, ...extraArgs], {
     cwd: REPO_ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 120_000,
@@ -61,10 +74,10 @@ function runGen(extraArgs: string[] = []): { exitCode: number; stderr: string } 
   };
 }
 
-function snapshot(files: string[] = STABLE_OUTPUTS): Map<string, string> {
+function snapshot(root: string, files: string[] = STABLE_OUTPUTS): Map<string, string> {
   const m = new Map<string, string>();
   for (const rel of files) {
-    const full = path.join(REPO_ROOT, rel);
+    const full = path.join(root, rel);
     if (fs.existsSync(full)) {
       m.set(rel, fs.readFileSync(full, 'utf-8'));
     }
@@ -74,16 +87,17 @@ function snapshot(files: string[] = STABLE_OUTPUTS): Map<string, string> {
 
 describe('gen-skill-docs idempotency', () => {
   test('two consecutive runs produce byte-identical outputs (no flapping fields)', () => {
-    const firstRun = runGen();
+    const outputRoot = isolatedRoot();
+    const firstRun = runGen(outputRoot);
     expect(firstRun.exitCode).toBe(0);
 
-    const after1 = snapshot();
+    const after1 = snapshot(outputRoot);
     expect(after1.size).toBeGreaterThan(0);
 
-    const secondRun = runGen();
+    const secondRun = runGen(outputRoot);
     expect(secondRun.exitCode).toBe(0);
 
-    const after2 = snapshot();
+    const after2 = snapshot(outputRoot);
 
     // Compare each stable output byte-for-byte.
     const flapping: string[] = [];
@@ -104,9 +118,10 @@ describe('gen-skill-docs idempotency', () => {
   }, 180_000); // ~2 min budget for two gen runs
 
   test('--dry-run after a fresh gen reports zero stale files', () => {
-    // Pre-condition: working tree gen must be fresh (idempotency test above ran first).
+    const outputRoot = isolatedRoot();
+    expect(runGen(outputRoot).exitCode).toBe(0);
     // If a contributor introduces a non-deterministic field, this dry-run reports STALE.
-    const result = spawnSync('bun', ['run', 'gen:skill-docs', '--dry-run'], {
+    const result = spawnSync('bun', ['run', 'gen:skill-docs', '--output-root', outputRoot, '--dry-run'], {
       cwd: REPO_ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 60_000,
@@ -130,16 +145,17 @@ describe('gen-skill-docs idempotency', () => {
     // Kiro) have their own output paths and could carry their own
     // non-deterministic fields. We hit a "--host all needed for freshness
     // check" mid-/ship; this test pins the contract across every host.
-    const firstRun = runGen(['--host', 'all']);
-    expect(firstRun.exitCode).toBe(0);
+    const outputRoot = isolatedRoot();
+    const firstRun = runGen(outputRoot, ['--host', 'all']);
+    expect(firstRun.exitCode, firstRun.stderr).toBe(0);
 
-    const after1 = snapshot(STABLE_HOST_ALL_OUTPUTS);
+    const after1 = snapshot(outputRoot, STABLE_HOST_ALL_OUTPUTS);
     expect(after1.size).toBeGreaterThan(0);
 
-    const secondRun = runGen(['--host', 'all']);
-    expect(secondRun.exitCode).toBe(0);
+    const secondRun = runGen(outputRoot, ['--host', 'all']);
+    expect(secondRun.exitCode, secondRun.stderr).toBe(0);
 
-    const after2 = snapshot(STABLE_HOST_ALL_OUTPUTS);
+    const after2 = snapshot(outputRoot, STABLE_HOST_ALL_OUTPUTS);
 
     const flapping: string[] = [];
     for (const [file, before] of after1.entries()) {

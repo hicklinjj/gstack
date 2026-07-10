@@ -21,6 +21,7 @@
  *   bun run scripts/test-free-shards.ts --list                    # show all
  *   bun run scripts/test-free-shards.ts --windows-only --list     # show curated
  *   bun run scripts/test-free-shards.ts --windows-only            # run curated
+ *   bun run scripts/test-free-shards.ts --portable-core           # reviewed core
  *   bun run scripts/test-free-shards.ts --shards 4 --shard 1      # one shard
  */
 
@@ -50,19 +51,26 @@ const PAID_EVAL_TESTS = [
 // own content here so the filter stays automatic as new tests land. The
 // "Windows-incompatible APIs" patterns at the bottom were added after the
 // first windows-free-tests CI run surfaced concrete failure modes.
-const WINDOWS_FRAGILE_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
+export type ExclusionKind = 'inherent-platform' | 'awaiting-portability' | 'infrastructure';
+export interface TestExclusionRule { pattern: RegExp; reason: string; ownerStage: string; kind: ExclusionKind; }
+
+const WINDOWS_FRAGILE_PATTERNS: TestExclusionRule[] = [
   // Hardcoded POSIX shells / commands.
-  { pattern: /['"`]\/bin\/(?:ba)?sh/, reason: 'hardcoded /bin/sh or /bin/bash' },
-  { pattern: /spawnSync\(['"]sh['"],|spawn\(['"]sh['"],|exec\(['"]sh /, reason: 'spawn("sh", ...)' },
-  { pattern: /['"]bash -c['"]|['"]sh -c['"]/, reason: 'bash -c / sh -c' },
-  { pattern: /['"`]\/tmp\//, reason: 'raw /tmp/ path (use os.tmpdir())' },
-  { pattern: /['"]chmod\b/, reason: 'chmod shell command' },
-  { pattern: /['"]xargs\b/, reason: 'xargs pipeline' },
-  { pattern: /\bwhich claude\b/, reason: 'which claude (use Bun.which)' },
+  { pattern: /['"`]\/bin\/(?:ba)?sh/, reason: 'hardcoded /bin/sh or /bin/bash', ownerStage: 'Stage 5 command migration', kind: 'inherent-platform' },
+  { pattern: /#!\/usr\/bin\/env bash/, reason: 'creates or invokes a Bash-shebang fixture', ownerStage: 'Stage 5 command migration', kind: 'inherent-platform' },
+  { pattern: /spawnSync\(['"](?:ba)?sh['"],|spawn\(['"](?:ba)?sh['"],|exec\(['"](?:ba)?sh /, reason: 'spawns a Bash/POSIX shell runtime', ownerStage: 'Stage 5 command migration', kind: 'inherent-platform' },
+  { pattern: /Bun\.spawnSync\s*\(\s*\{[\s\S]{0,240}?cmd\s*:\s*\[\s*['"]bash['"]/, reason: 'executes Bash migration/runtime through Bun command-array spawn', ownerStage: 'Stage 5 installer/command migration', kind: 'inherent-platform' },
+  { pattern: /['"]bash -c['"]|['"]sh -c['"]/, reason: 'bash -c / sh -c', ownerStage: 'Stage 5 command migration', kind: 'inherent-platform' },
+  { pattern: /spawnSync\(HOOK/, reason: 'directly executes a hook script through platform shebang behavior', ownerStage: 'Stage 5 hook migration', kind: 'awaiting-portability' },
+  { pattern: /['"`]\/tmp\//, reason: 'raw /tmp/ path (use os.tmpdir())', ownerStage: 'portable fixture cleanup', kind: 'awaiting-portability' },
+  { pattern: /\.symlinkSync\(/, reason: 'creates symlinks that require Windows Developer Mode or elevated privilege', ownerStage: 'Stage 4 installer/filesystem adapters', kind: 'infrastructure' },
+  { pattern: /['"]chmod\b/, reason: 'chmod shell command', ownerStage: 'Stage 4 permissions adapters', kind: 'inherent-platform' },
+  { pattern: /['"]xargs\b/, reason: 'xargs pipeline', ownerStage: 'Stage 5 command migration', kind: 'inherent-platform' },
+  { pattern: /\bwhich claude\b/, reason: 'which claude (use Bun.which)', ownerStage: 'Stage 5 provider migration', kind: 'awaiting-portability' },
   // Windows-incompatible APIs.
-  { pattern: /\.mode\s*&\s*0o[0-7]+/, reason: 'POSIX file mode bitmask (mode & 0o600 etc — Windows fakes mode bits)' },
-  { pattern: /\.endsWith\(['"]\//, reason: 'hardcoded forward-slash path assertion (Windows uses \\\\)' },
-  { pattern: /['"]\.\/[a-zA-Z][^"']*['"]\)\s*\.\s*toBe\(true\)/, reason: 'forward-slash path comparison' },
+  { pattern: /\.mode\s*&\s*0o[0-7]+/, reason: 'POSIX file mode bitmask (mode & 0o600 etc — Windows fakes mode bits)', ownerStage: 'Stage 4 permissions adapters', kind: 'inherent-platform' },
+  { pattern: /\.endsWith\(['"]\//, reason: 'hardcoded forward-slash path assertion (Windows uses \\\\)', ownerStage: 'portable fixture cleanup', kind: 'awaiting-portability' },
+  { pattern: /['"]\.\/[a-zA-Z][^"']*['"]\)\s*\.\s*toBe\(true\)/, reason: 'forward-slash path comparison', ownerStage: 'portable fixture cleanup', kind: 'awaiting-portability' },
   // Tests that spawn a bash shebang script in bin/ via spawnSync. Git Bash on
   // Windows can run `bash /path/to/script` but spawnSync(scriptPath, ...)
   // tries to execute the file directly via CreateProcess, which fails on the
@@ -71,42 +79,59 @@ const WINDOWS_FRAGILE_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   //   - path.join(ROOT, 'bin', 'script-name')        — typical
   //   - join(import.meta.dir, '..', 'bin', 'name')   — destructured (diff-scope)
   //   - path.join(ROOT, 'bin')                       — bare BIN constant (brain-sync)
-  { pattern: /,\s*['"]bin['"]\s*[,)]|['"]\.?\/?bin\/[a-z][\w-]+['"]/, reason: 'spawns bin/ shebang script (Windows CreateProcess does not parse shebangs)' },
+  { pattern: /,\s*['"]bin['"]\s*[,)]|['"]\.?\/?bin\/[a-z][\w-]+['"]/, reason: 'spawns bin/ shebang script (Windows CreateProcess does not parse shebangs)', ownerStage: 'Stage 5 command migration', kind: 'awaiting-portability' },
   // Tests that launch a real Playwright browser. The windows-free-tests CI job
   // runs a curated subset that intentionally does NOT install Chromium —
   // browser bring-up on Windows is a separate concern (see PR #1238). Tests
   // matching `await foo.launch(` need Chromium and fail with "Executable
   // doesn't exist" on the runner.
-  { pattern: /await\s+\w+\.launch\(/, reason: 'launches Playwright browser (Chromium not installed in windows-free CI)' },
+  { pattern: /await\s+\w+\.launch\(/, reason: 'launches Playwright browser (Chromium not installed in windows-free CI)', ownerStage: 'Stage 6 browser adapters', kind: 'infrastructure' },
   // Tests that spawn the browse server as a subprocess via `bun run server.ts`.
   // The Bun → server.ts → Playwright path is the same one that doesn't work
   // on Windows (PR #1238 windows-pty-bun-pty-fix). Tests typically set
   // BROWSE_HEADLESS_SKIP=1 to skip the browser launch but still need a working
   // server, which they don't get on Windows.
-  { pattern: /BROWSE_HEADLESS_SKIP|spawn\(\[['"]bun['"],\s*['"]run['"]/, reason: 'spawns the browse server subprocess (Bun-driven path is Windows-broken)' },
+  { pattern: /BROWSE_HEADLESS_SKIP|spawn\(\[['"]bun['"],\s*['"]run['"]/, reason: 'spawns the browse server subprocess (Bun-driven path is Windows-broken)', ownerStage: 'Stage 6 browser adapters', kind: 'infrastructure' },
   // Tests that read browse/src/sidebar-agent.ts — deleted in v1.14.0.0
   // sidebar refactor (replaced by sidepanel-terminal.js). 10 security tests
   // still reference it and fail on import. They've been broken on every
   // platform since v1.14, but Bun on macOS/Linux reports the failure as a
   // module-load error (exit 0) while Bun on Windows treats it as a hard
   // fail (exit 1). Tracked as a follow-up: update or delete these tests.
-  { pattern: /sidebar-agent\.ts/, reason: 'reads deleted browse/src/sidebar-agent.ts (pre-existing breakage from v1.14.0.0 sidebar refactor)' },
+  { pattern: /sidebar-agent\.ts/, reason: 'reads deleted browse/src/sidebar-agent.ts (pre-existing breakage from v1.14.0.0 sidebar refactor)', ownerStage: 'test debt', kind: 'awaiting-portability' },
 ];
 
 // Explicit known-Windows-incompatible test files that don't fit a regex
 // pattern. Listed here with the precise reason. Prefer adding a pattern above
 // when possible; this list is for environment-/runtime-specific tests where
 // the failure mode is structural rather than detectable via source-file scan.
-const KNOWN_WINDOWS_INCOMPATIBLE: Array<{ file: string; reason: string }> = [
+const KNOWN_WINDOWS_INCOMPATIBLE: Array<{ file: string; reason: string; ownerStage: string; kind: ExclusionKind }> = [
   {
     file: 'test/host-config.test.ts',
     reason: 'asserts "claude" binary on PATH (only true when running inside Claude Code, not on bare CI runner)',
+    ownerStage: 'Stage 5 provider migration',
+    kind: 'infrastructure',
   },
   {
     file: 'browse/test/findport.test.ts',
     reason: 'asserts Bun.serve.stop() is fire-and-forget — Bun behavior differs on Windows for this polyfill',
+    ownerStage: 'Stage 6 browser adapters',
+    kind: 'inherent-platform',
   },
 ];
+
+export interface PortableCoreCategory { name: string; pattern: RegExp; rationale: string; }
+export const PORTABLE_CORE_CATEGORIES: readonly PortableCoreCategory[] = [
+  { name: 'foundations', pattern: /^(?:test\/(?:runtime-primitives|portable-orchestration|test-free-shards)\.test\.ts|browse\/test\/platform\.test\.ts)$/, rationale: 'cross-platform runtime and orchestration foundations' },
+  { name: 'generation-and-parser', pattern: /^test\/(?:catalog-(?:mode-full|trim)|discover-section-templates|gen-skill-docs-(?:idempotency|out-dir)|skill-parser|writing-style-resolver|resolvers-gbrain-put-rewrite)\.test\.ts$/, rationale: 'shell-neutral generator, parser, and resolver behavior' },
+  { name: 'redaction', pattern: /^(?:test\/(?:document-skills-redaction|redact-(?:doc-resolver|engine(?:-autoredact)?|pattern-lint)|ship-template-redaction)\.test\.ts|browse\/test\/proxy-redact\.test\.ts)$/, rationale: 'pure TypeScript security and redaction logic' },
+  { name: 'portable-config', pattern: /^browse\/test\/proxy-config\.test\.ts$/, rationale: 'platform-neutral configuration parsing' },
+];
+
+export function selectPortableCore(files: string[], rootDir = ROOT): CurationResult {
+  const included = files.filter((file) => PORTABLE_CORE_CATEGORIES.some((category) => category.pattern.test(file)));
+  return curateWindowsSafe(included, rootDir);
+}
 
 export const DEFAULT_SHARD_COUNT = 20;
 export const FREE_TEST_TIMEOUT_MS = 10_000;
@@ -227,6 +252,7 @@ type CliOptions = {
   dryRun: boolean;
   listOnly: boolean;
   windowsOnly: boolean;
+  portableCore: boolean;
   shardCount: number;
   shardIndex: number | null;
 };
@@ -235,6 +261,7 @@ function parseCliOptions(argv: string[]): CliOptions {
   let dryRun = false;
   let listOnly = false;
   let windowsOnly = false;
+  let portableCore = false;
   let shardCount = DEFAULT_SHARD_COUNT;
   let shardIndex: number | null = null;
 
@@ -243,6 +270,7 @@ function parseCliOptions(argv: string[]): CliOptions {
     if (arg === '--dry-run') { dryRun = true; continue; }
     if (arg === '--list') { listOnly = true; continue; }
     if (arg === '--windows-only') { windowsOnly = true; continue; }
+    if (arg === '--portable-core') { portableCore = true; continue; }
     if (arg === '--shards') {
       const value = argv[index + 1];
       if (!value) throw new Error('Missing value for --shards');
@@ -260,7 +288,8 @@ function parseCliOptions(argv: string[]): CliOptions {
     throw new Error(`Unknown argument: ${arg}`);
   }
 
-  return { dryRun, listOnly, windowsOnly, shardCount, shardIndex };
+  if (windowsOnly && portableCore) throw new Error('--windows-only and --portable-core are mutually exclusive');
+  return { dryRun, listOnly, windowsOnly, portableCore, shardCount, shardIndex };
 }
 
 function formatShardSummary(shards: string[][]): string[] {
@@ -294,7 +323,11 @@ function main(): number {
 
   let files = allFiles;
   let curationReport: CurationResult | null = null;
-  if (options.windowsOnly) {
+  if (options.portableCore) {
+    curationReport = selectPortableCore(allFiles);
+    files = curationReport.safe;
+    console.log(`[test:free] selected ${files.length} portable-core tests across ${PORTABLE_CORE_CATEGORIES.length} reviewed categories (${curationReport.excluded.length} category candidates excluded by shared platform rules)`);
+  } else if (options.windowsOnly) {
     curationReport = curateWindowsSafe(allFiles);
     files = curationReport.safe;
     console.log(`[test:free] curated ${files.length} Windows-safe tests (${curationReport.excluded.length} excluded)`);

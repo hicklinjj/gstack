@@ -12,7 +12,8 @@ import { validateSkill } from '../test/helpers/skill-parser';
 import { discoverTemplates, discoverSkillFiles } from './discover-skills';
 import * as fs from 'fs';
 import * as path from 'path';
-import { execSync } from 'child_process';
+import { spawnSync } from 'child_process';
+import { ALL_HOST_CONFIGS, getExternalHosts, getHostConfig } from '../hosts/index';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const ROOT_REALPATH = fs.realpathSync(ROOT);
@@ -66,6 +67,8 @@ console.log('\n  Templates:');
 const TEMPLATES = discoverTemplates(ROOT);
 
 for (const { tmpl, output } of TEMPLATES) {
+  const skillDir = tmpl.includes('/') ? tmpl.split('/')[0] : '';
+  if (skillDir && getHostConfig('claude').generation.skipSkills?.includes(skillDir)) continue;
   const tmplPath = path.join(ROOT, tmpl);
   const outPath = path.join(ROOT, output);
   if (!fs.existsSync(tmplPath)) {
@@ -89,8 +92,6 @@ for (const file of SKILL_FILES) {
 }
 
 // ─── External Host Skills (config-driven) ───────────────────
-
-import { getExternalHosts } from '../hosts/index';
 
 for (const hostConfig of getExternalHosts()) {
   const hostDir = path.join(ROOT, hostConfig.hostSubdir, 'skills');
@@ -130,13 +131,13 @@ for (const hostConfig of getExternalHosts()) {
 
 // ─── Freshness (config-driven) ──────────────────────────────
 
-import { ALL_HOST_CONFIGS } from '../hosts/index';
-
 for (const hostConfig of ALL_HOST_CONFIGS) {
+  const hostArgs = hostConfig.name === 'claude' ? [] : ['--host', hostConfig.name];
   const hostFlag = hostConfig.name === 'claude' ? '' : ` --host ${hostConfig.name}`;
   console.log(`\n  Freshness (${hostConfig.displayName}):`);
   try {
-    execSync(`bun run scripts/gen-skill-docs.ts${hostFlag} --dry-run`, { cwd: ROOT, stdio: 'pipe' });
+    const generated = spawnSync(process.execPath, ['run', 'scripts/gen-skill-docs.ts', ...hostArgs, '--dry-run'], { cwd: ROOT, stdio: 'pipe', encoding: 'utf8' });
+    if (generated.status !== 0) throw Object.assign(new Error('generation freshness check failed'), { stdout: generated.stdout });
     console.log(`  \u2705 All ${hostConfig.displayName} generated files are fresh`);
   } catch (err: any) {
     hasErrors = true;

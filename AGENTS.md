@@ -111,9 +111,14 @@ End-to-end walkthrough: [docs/howto-ios-testing-with-gstack.md](docs/howto-ios-t
 
 ```text
 bun install              # install dependencies
-bun test                 # run free tests (no API spend)
-bun run test:windows     # curated Windows-safe subset (runs on windows-latest)
-bun run build            # generate docs + compile binaries; currently Bash-dependent
+bun run doctor           # report prerequisites and portable capabilities
+bun run test:static      # fast Stage 1/2 unit validation
+bun run test             # reviewed portable core; Windows verified, Linux CI pending
+bun run test:windows     # broader curated Windows-safe suite
+bun run test:all         # broad corpus; may require Bash/POSIX/browser infrastructure
+bun run build            # portable core build; generate docs, binaries, Node server
+bun run build:full       # core build + explicit platform/release exclusions
+bun run build:legacy     # temporary Bash comparison path
 bun run gen:skill-docs   # regenerate SKILL.md files from templates
 bun run skill:check      # health dashboard for all skills
 ```
@@ -135,6 +140,7 @@ native-Windows compatible; see `docs/PORTING-PLAN.md`.
   platform-specific behavior behind adapters.
 - The current Windows CI lane is a curated subset. Do not interpret it as full
   Windows parity; expand it as portable entry points replace POSIX-bound surfaces.
+- Build and test command contracts are documented in `docs/portable-build.md`.
 
 ## Key conventions
 

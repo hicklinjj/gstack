@@ -16,7 +16,7 @@
 import { describe, test, expect } from 'bun:test';
 import { spawnSync } from 'child_process';
 import * as path from 'path';
-import { isErrorResponse, directiveFor } from '../hosts/claude/hooks/auq-error-fallback-hook.ts';
+import { isErrorResponse, directiveFor, sessionKind } from '../hosts/claude/hooks/auq-error-fallback-hook.ts';
 
 const HOOK = path.resolve(__dirname, '..', 'hosts', 'claude', 'hooks', 'auq-error-fallback-hook.ts');
 
@@ -76,20 +76,42 @@ describe('directiveFor — per-session-kind instruction', () => {
   });
 });
 
+describe('sessionKind — portable environment classification', () => {
+  test('preserves classifier precedence and empty-value semantics', () => {
+    expect(sessionKind({ OPENCLAW_SESSION: '1', GSTACK_HEADLESS: '1' })).toBe('spawned');
+    expect(sessionKind({ GSTACK_HEADLESS: '1', CONDUCTOR_PORT: '5' })).toBe('headless');
+    expect(sessionKind({ CONDUCTOR_PORT: '5', CI: '1' })).toBe('interactive');
+    expect(sessionKind({ CI: '1' })).toBe('headless');
+    expect(sessionKind({ GSTACK_HEADLESS: '' })).toBe('interactive');
+  });
+
+  test('reads Windows environment keys case-insensitively', () => {
+    expect(sessionKind({ gstack_headless: '1' }, 'win32')).toBe('headless');
+    expect(sessionKind({ openclaw_session: '1' }, 'win32')).toBe('spawned');
+    expect(sessionKind({ conductor_port: '55010' }, 'win32')).toBe('interactive');
+  });
+});
+
 /** Spawn the hook with synthetic stdin + controlled env; parse its JSON stdout. */
-function runHook(stdin: object, env: Record<string, string>): { additionalContext?: string } {
-  const res = spawnSync('bun', [HOOK], {
+function runHook(stdin: object, env: Record<string, string>): {
+  output: { additionalContext?: string };
+  stdout: string;
+} {
+  const res = spawnSync(process.execPath, [HOOK], {
     input: JSON.stringify(stdin),
     encoding: 'utf-8',
     env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env },
   });
+  expect(res.error).toBeUndefined();
+  expect(res.status).toBe(0);
+  expect(res.stderr).toBe('');
   const parsed = JSON.parse(res.stdout || '{}');
-  return parsed.hookSpecificOutput ?? {};
+  return { output: parsed.hookSpecificOutput ?? {}, stdout: res.stdout };
 }
 
 describe('hook integration — invoked as PostToolUse', () => {
   test('error result + headless env → injects BLOCK directive', () => {
-    const out = runHook(
+    const { output: out } = runHook(
       { tool_name: 'mcp__conductor__AskUserQuestion', tool_response: '[Tool result missing due to internal error]' },
       { GSTACK_HEADLESS: '1' },
     );
@@ -97,7 +119,7 @@ describe('hook integration — invoked as PostToolUse', () => {
   });
 
   test('error result + interactive env → injects prose-triad directive', () => {
-    const out = runHook(
+    const { output: out } = runHook(
       { tool_name: 'AskUserQuestion', tool_response: null },
       { CONDUCTOR_PORT: '55010' },
     );
@@ -106,7 +128,7 @@ describe('hook integration — invoked as PostToolUse', () => {
   });
 
   test('error result + spawned env → injects auto-choose directive', () => {
-    const out = runHook(
+    const { output: out } = runHook(
       { tool_name: 'AskUserQuestion', tool_response: { is_error: true } },
       { OPENCLAW_SESSION: '1' },
     );
@@ -114,15 +136,16 @@ describe('hook integration — invoked as PostToolUse', () => {
   });
 
   test('SUCCESSFUL answer → no injection (inert on real answers)', () => {
-    const out = runHook(
+    const { output: out, stdout } = runHook(
       { tool_name: 'AskUserQuestion', tool_response: { answers: [{ option_label: 'A' }] } },
       { GSTACK_HEADLESS: '1' },
     );
     expect(out.additionalContext).toBeUndefined();
+    expect(stdout).toBe('{"hookSpecificOutput":{"hookEventName":"PostToolUse"}}');
   });
 
   test('non-AUQ tool → defers (no injection)', () => {
-    const out = runHook(
+    const { output: out } = runHook(
       { tool_name: 'Bash', tool_response: null },
       { GSTACK_HEADLESS: '1' },
     );

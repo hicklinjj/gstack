@@ -15,6 +15,7 @@
  */
 
 import { describe, test, expect, beforeAll } from 'bun:test';
+import * as path from 'path';
 import { handleSkillCommand } from '../src/browser-skill-commands';
 import { listBrowserSkills, defaultTierPaths } from '../src/browser-skills';
 import { initRegistry, __resetRegistry } from '../src/token-registry';
@@ -30,9 +31,15 @@ beforeAll(() => {
 describe('browser-skills E2E — bundled hackernews-frontpage', () => {
   test('defaultTierPaths resolves bundled tier to <repo>/browser-skills/', () => {
     const tiers = defaultTierPaths();
-    expect(tiers.bundled).toMatch(/\/browser-skills$/);
+    expect(path.basename(path.normalize(tiers.bundled))).toBe('browser-skills');
+    expect(path.dirname(path.normalize(tiers.bundled))).toBe(path.resolve(import.meta.dir, '..', '..'));
     // Bundled tier should exist on disk (the reference skill is shipped).
     expect(require('fs').existsSync(tiers.bundled)).toBe(true);
+  });
+
+  test('browser-skills location assertion is separator-neutral', () => {
+    expect(path.posix.basename('/opt/gstack/browser-skills')).toBe('browser-skills');
+    expect(path.win32.basename('C:\\gstack\\browser-skills')).toBe('browser-skills');
   });
 
   test('listBrowserSkills() returns hackernews-frontpage at bundled tier', () => {

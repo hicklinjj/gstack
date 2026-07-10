@@ -220,7 +220,11 @@ describe('/command tunnel command allowlist', () => {
       'return handleCommand(body, tokenInfo)'
     );
     expect(commandBlock).toContain("surface === 'tunnel'");
-    expect(commandBlock).toContain('canDispatchOverTunnel(body?.command)');
+    // Arguments are security-relevant: canDispatchOverTunnel rejects --out so
+    // paired tunnel agents cannot turn an allowed command into a disk write.
+    expect(commandBlock).toMatch(
+      /canDispatchOverTunnel\s*\(\s*body\?\.command\s*,\s*body\?\.args\s*\)/,
+    );
     expect(commandBlock).toContain('disallowed_command');
     expect(commandBlock).toContain('is not allowed over the tunnel surface');
     expect(commandBlock).toContain('status: 403');

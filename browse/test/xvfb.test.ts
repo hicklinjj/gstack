@@ -7,6 +7,7 @@ import {
   cleanupXvfb,
   pickFreeDisplay,
   isDisplayFree,
+  spawnXvfb,
 } from '../src/xvfb';
 
 const HAS_XVFB = (() => {
@@ -61,13 +62,13 @@ describe('isOurXvfb (PID validation)', () => {
     expect(isOurXvfb(process.pid, '')).toBe(false);
   });
 
-  test('returns false when cmdline does not contain Xvfb', () => {
+  test.skipIf(process.platform !== 'linux')('returns false when cmdline does not contain Xvfb', () => {
     // Current bun process is not Xvfb. PID-correct, cmdline-wrong → reject.
     const myStart = readPidStartTime(process.pid);
     expect(isOurXvfb(process.pid, myStart)).toBe(false);
   });
 
-  test('returns false when start-time differs (PID reuse defense)', () => {
+  test.skipIf(process.platform !== 'linux')('returns false when start-time differs (PID reuse defense)', () => {
     // Even if we somehow had the right PID, a stale start-time means it's a
     // different process. We never fake the cmdline test, so this assertion
     // is structural: the function must not pass on stale start-time alone.
@@ -76,8 +77,7 @@ describe('isOurXvfb (PID validation)', () => {
 });
 
 describe('readPidStartTime', () => {
-  test('returns non-empty for current process', () => {
-    if (process.platform === 'win32') return; // ps not available
+  test.skipIf(process.platform !== 'linux')('returns non-empty for current process on Linux', () => {
     const t = readPidStartTime(process.pid);
     expect(t.length).toBeGreaterThan(0);
   });
@@ -88,8 +88,7 @@ describe('readPidStartTime', () => {
 });
 
 describe('readPidCmdline', () => {
-  test('returns non-empty for current process on Linux', () => {
-    if (process.platform !== 'linux') return; // /proc unavailable
+  test.skipIf(process.platform !== 'linux')('returns non-empty for current process on Linux', () => {
     const c = readPidCmdline(process.pid);
     expect(c.length).toBeGreaterThan(0);
   });
@@ -104,7 +103,7 @@ describe('cleanupXvfb', () => {
     expect(() => cleanupXvfb({ pid: 0, startTime: '', display: ':99' })).not.toThrow();
   });
 
-  test('no-op when not our Xvfb (won\'t kill unrelated process)', () => {
+  test.skipIf(process.platform !== 'linux')('no-op when not our Xvfb (won\'t kill unrelated process)', () => {
     // Pass the current bun process's PID + a stale start-time. cleanupXvfb
     // should refuse to send signals because cmdline doesn't match Xvfb.
     expect(() => cleanupXvfb({
@@ -113,6 +112,33 @@ describe('cleanupXvfb', () => {
       display: ':99',
     })).not.toThrow();
     // The current process is still alive after the no-op cleanup attempt.
+    expect(process.kill(process.pid, 0)).toBe(true);
+  });
+});
+
+describe.skipIf(process.platform === 'linux')('non-Linux Xvfb boundary', () => {
+  test('inspection helpers report unavailable without Unix utilities', () => {
+    const originalPath = process.env.PATH;
+    process.env.PATH = '';
+    try {
+      expect(readPidStartTime(process.pid)).toBe('');
+      expect(readPidCmdline(process.pid)).toBe('');
+      expect(isOurXvfb(process.pid, 'recorded')).toBe(false);
+      expect(isDisplayFree(99)).toBe(false);
+      expect(pickFreeDisplay(99, 100)).toBeNull();
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+    }
+  });
+
+  test('cleanup is a no-op and startup rejects before launching Xvfb', async () => {
+    expect(() => cleanupXvfb({
+      pid: process.pid,
+      startTime: 'recorded',
+      display: ':99',
+    })).not.toThrow();
+    await expect(spawnXvfb(99)).rejects.toThrow(/supported only on Linux/);
     expect(process.kill(process.pid, 0)).toBe(true);
   });
 });
@@ -135,7 +161,6 @@ describe('pickFreeDisplay (Xvfb installed)', () => {
 
 describe('xvfb spawn → cleanup round trip (Linux + Xvfb only)', () => {
   test.skipIf(!HAS_XVFB)('spawn, validate ownership, cleanup', async () => {
-    const { spawnXvfb } = await import('../src/xvfb');
     const display = pickFreeDisplay(99, 110);
     if (display == null) {
       // No free display in range — skip.

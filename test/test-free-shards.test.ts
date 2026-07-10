@@ -7,6 +7,8 @@ import {
   collectFreeTestFiles,
   detectWindowsFragility,
   curateWindowsSafe,
+  selectPortableCore,
+  PORTABLE_CORE_CATEGORIES,
   stableHash,
   assignFilesToShards,
   normalizeRelativePath,
@@ -65,7 +67,20 @@ describe('test-free-shards: Windows curation', () => {
 
   test('detects spawn("sh", ...)', () => {
     withTempFile(`spawnSync('sh', ['-c', 'command -v claude']);`, (f) => {
-      expect(detectWindowsFragility(f)?.reason).toBe('spawn("sh", ...)');
+      expect(detectWindowsFragility(f)?.reason).toBe('spawns a Bash/POSIX shell runtime');
+    });
+  });
+
+  test('detects Bun object-form Bash migration execution', () => {
+    withTempFile(`Bun.spawnSync({\n  cmd: ['bash', MIGRATION],\n  stdout: 'pipe',\n});`, (f) => {
+      const finding = detectWindowsFragility(f);
+      expect(finding?.reason).toBe('executes Bash migration/runtime through Bun command-array spawn');
+    });
+  });
+
+  test('detects child_process Bash runtime execution', () => {
+    withTempFile(`spawnSync('bash', ['-c', script]);`, (f) => {
+      expect(detectWindowsFragility(f)?.reason).toBe('spawns a Bash/POSIX shell runtime');
     });
   });
 
@@ -97,6 +112,34 @@ describe('test-free-shards: Windows curation', () => {
     for (const { reason } of result.excluded) {
       expect(reason.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('test-free-shards: portable core policy', () => {
+  test('uses reviewed deterministic categories broader than Stage 1/2 only', () => {
+    expect(PORTABLE_CORE_CATEGORIES.map(category => category.name)).toEqual([
+      'foundations', 'generation-and-parser', 'redaction', 'portable-config',
+    ]);
+    const selected = selectPortableCore(collectFreeTestFiles(ROOT), ROOT);
+    expect(selected.safe).toContain('test/runtime-primitives.test.ts');
+    expect(selected.safe).toContain('test/portable-orchestration.test.ts');
+    expect(selected.safe).toContain('test/skill-parser.test.ts');
+    expect(selected.safe).toContain('test/redact-engine.test.ts');
+    expect(selected.safe).toContain('browse/test/proxy-config.test.ts');
+    expect(selected.safe.every(file => PORTABLE_CORE_CATEGORIES.some(category => category.pattern.test(file)))).toBe(true);
+  });
+
+  test('applies the shared platform exclusion rules to core candidates', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'core-policy-'));
+    const relative = 'test/runtime-primitives.test.ts';
+    const target = path.join(dir, relative);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, `spawn('/bin/bash', ['-c', 'echo nope']);`);
+    expect(selectPortableCore([relative], dir)).toEqual({
+      safe: [],
+      excluded: [{ file: relative, reason: 'hardcoded /bin/sh or /bin/bash' }],
+    });
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
 

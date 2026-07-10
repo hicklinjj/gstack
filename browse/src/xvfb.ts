@@ -23,6 +23,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { safeKill, isProcessAlive } from './error-handling';
+import { isLinux } from '../../lib/runtime';
 
 export interface XvfbHandle {
   pid: number;
@@ -57,6 +58,9 @@ export function shouldSpawnXvfb(env: NodeJS.ProcessEnv, platform: NodeJS.Platfor
  * on it (i.e., we can safely spawn a new Xvfb there).
  */
 export function isDisplayFree(displayNum: number): boolean {
+  // X display probing is unavailable off Linux. Return false rather than
+  // claiming a display is free when it cannot be inspected.
+  if (!isLinux()) return false;
   // xdpyinfo exits 0 if a display is reachable. Exit non-zero means no
   // server, which is what we want.
   const result = Bun.spawnSync(['xdpyinfo', '-display', `:${displayNum}`], {
@@ -73,6 +77,7 @@ export function pickFreeDisplay(
   rangeStart: number = DISPLAY_RANGE_START,
   rangeEnd: number = DISPLAY_RANGE_END,
 ): number | null {
+  if (!isLinux()) return null;
   for (let n = rangeStart; n <= rangeEnd; n++) {
     if (isDisplayFree(n)) return n;
   }
@@ -86,6 +91,7 @@ export function pickFreeDisplay(
  * is gone or ps fails.
  */
 export function readPidStartTime(pid: number): string {
+  if (!isLinux()) return '';
   if (!isProcessAlive(pid)) return '';
   const result = Bun.spawnSync(['ps', '-p', String(pid), '-o', 'lstart='], {
     stdout: 'pipe', stderr: 'pipe', timeout: 2000,
@@ -99,6 +105,7 @@ export function readPidStartTime(pid: number): string {
  * if the process is gone or the cmdline isn't readable.
  */
 export function readPidCmdline(pid: number): string {
+  if (!isLinux()) return '';
   try {
     return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf-8').replace(/\0/g, ' ').trim();
   } catch {
@@ -113,6 +120,9 @@ export function readPidCmdline(pid: number): string {
  *   2. Start time matches the recorded value (PID reuse defense)
  */
 export function isOurXvfb(pid: number, recordedStartTime: string): boolean {
+  // Compatibility: false represents both "not our process" and "unsupported
+  // platform" because this established API has no unavailable result variant.
+  if (!isLinux()) return false;
   if (!pid || !recordedStartTime) return false;
   const cmdline = readPidCmdline(pid);
   if (!cmdline.toLowerCase().includes('xvfb')) return false;
@@ -129,6 +139,9 @@ export function isOurXvfb(pid: number, recordedStartTime: string): boolean {
  * install hint).
  */
 export async function spawnXvfb(displayNum: number): Promise<XvfbHandle> {
+  if (!isLinux()) {
+    throw new Error(`Xvfb is unavailable on ${process.platform}; it is supported only on Linux`);
+  }
   const display = `:${displayNum}`;
 
   // Spawn detached: Xvfb's lifetime is tied to whether we've explicitly
@@ -171,6 +184,7 @@ export async function spawnXvfb(displayNum: number): Promise<XvfbHandle> {
  * Best-effort: never throws.
  */
 export function cleanupXvfb(state: { pid: number; startTime: string; display: string }): void {
+  if (!isLinux()) return;
   if (!state.pid) return;
   if (!isOurXvfb(state.pid, state.startTime)) return;
   try { safeKill(state.pid, 'SIGTERM'); } catch { /* swallow */ }

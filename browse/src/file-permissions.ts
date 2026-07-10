@@ -39,6 +39,7 @@
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
+import * as path from 'path';
 
 let warnedOnce = false;
 
@@ -52,6 +53,12 @@ function warnIcaclsFailure(fsPath: string, err: unknown): void {
     `  Sensitive files may be readable by other accounts on this machine.\n` +
     `  This warning appears once per process; subsequent failures are silent.`
   );
+}
+
+function restoreWindowsInheritance(fsPath: string): void {
+  try {
+    execFileSync('icacls', [fsPath, '/inheritance:e'], { stdio: 'ignore' });
+  } catch { /* best-effort rollback */ }
 }
 
 /**
@@ -68,12 +75,15 @@ export function restrictFilePermissions(filePath: string): void {
   if (process.platform === 'win32') {
     try {
       const user = os.userInfo().username;
-      execFileSync(
-        'icacls',
-        [filePath, '/inheritance:r', '/grant:r', `${user}:(F)`],
-        { stdio: 'ignore' },
-      );
+      // Grant first. If the environment blocks ACL changes, inheritance must
+      // remain in place so a best-effort hardening failure cannot lock the
+      // current user out of their own file.
+      execFileSync('icacls', [filePath, '/grant:r', `${user}:(F)`], { stdio: 'ignore' });
+      execFileSync('icacls', [filePath, '/inheritance:r'], { stdio: 'ignore' });
+      const fd = fs.openSync(filePath, 'r+');
+      fs.closeSync(fd);
     } catch (err) {
+      restoreWindowsInheritance(filePath);
       warnIcaclsFailure(filePath, err);
     }
     return;
@@ -98,12 +108,13 @@ export function restrictDirectoryPermissions(dirPath: string): void {
   if (process.platform === 'win32') {
     try {
       const user = os.userInfo().username;
-      execFileSync(
-        'icacls',
-        [dirPath, '/inheritance:r', '/grant:r', `${user}:(OI)(CI)(F)`],
-        { stdio: 'ignore' },
-      );
+      execFileSync('icacls', [dirPath, '/grant:r', `${user}:(OI)(CI)(F)`], { stdio: 'ignore' });
+      execFileSync('icacls', [dirPath, '/inheritance:r'], { stdio: 'ignore' });
+      const probe = path.join(dirPath, `.gstack-acl-probe-${process.pid}`);
+      fs.writeFileSync(probe, '');
+      fs.unlinkSync(probe);
     } catch (err) {
+      restoreWindowsInheritance(dirPath);
       warnIcaclsFailure(dirPath, err);
     }
     return;

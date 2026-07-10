@@ -20,6 +20,8 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { spawn as spawnProcess } from 'child_process';
+import { discoverExecutable, type Environment } from '../../lib/runtime';
 import {
   listBrowserSkills,
   readBrowserSkill,
@@ -224,6 +226,8 @@ export interface SpawnSkillOptions {
   trusted: boolean;
   timeoutSeconds: number;
   port: number;
+  /** Absolute Bun interpreter selected by a trusted caller (primarily tests). */
+  bunExecutable?: string;
 }
 
 export interface SpawnSkillResult {
@@ -244,7 +248,73 @@ export interface SpawnSkillResult {
  * 4. Capture stdout (capped at 1MB) and stderr; enforce timeout.
  * 5. On exit/timeout, revoke the token. Always.
  */
+export interface TrustedBunResolutionOptions {
+  explicitPath?: string;
+  execPath?: string;
+  env?: Environment;
+  platform?: NodeJS.Platform;
+  isBunRuntime?: boolean;
+}
+
+export type TrustedBunResolution =
+  | { status: 'found'; path: string; source: 'explicit' | 'bun-parent' | 'trusted-path' }
+  | { status: 'not-found'; message: string; searched: string[] };
+
+/** Resolve Bun before entering the untrusted child environment boundary. */
+export function resolveTrustedBunExecutable(
+  options: TrustedBunResolutionOptions = {},
+): TrustedBunResolution {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const execPath = options.execPath ?? process.execPath;
+  const isBunRuntime = options.isBunRuntime ?? Boolean(process.versions.bun);
+
+  const accept = (candidate: string, source: 'explicit' | 'bun-parent' | 'trusted-path') => {
+    const result = discoverExecutable(candidate, { platform, env });
+    if (result.status === 'found' && result.launch.mode === 'direct' && path.isAbsolute(result.path)) {
+      return { status: 'found', path: result.path, source } as const;
+    }
+    return null;
+  };
+
+  if (options.explicitPath) {
+    const explicit = path.isAbsolute(options.explicitPath)
+      ? accept(options.explicitPath, 'explicit')
+      : null;
+    if (explicit) return explicit;
+    return {
+      status: 'not-found',
+      message: `Trusted Bun executable is missing, non-absolute, or not directly executable: ${options.explicitPath}`,
+      searched: [options.explicitPath],
+    };
+  }
+
+  // A source/test process hosted by Bun may reuse process.execPath. A compiled
+  // browse executable also reports process.versions.bun, but is not an interpreter.
+  if (isBunRuntime && /^bun(?:\.exe)?$/i.test(path.basename(execPath))) {
+    const parent = accept(execPath, 'bun-parent');
+    if (parent) return parent;
+  }
+
+  const discovered = discoverExecutable('bun', { platform, env });
+  if (discovered.status === 'found' && discovered.launch.mode === 'direct' && path.isAbsolute(discovered.path)) {
+    return { status: 'found', path: discovered.path, source: 'trusted-path' };
+  }
+  return {
+    status: 'not-found',
+    message: 'Unable to resolve a trusted Bun executable. Install Bun or supply an absolute bunExecutable path.',
+    searched: discovered.searched,
+  };
+}
+
 export async function spawnSkill(opts: SpawnSkillOptions): Promise<SpawnSkillResult> {
+  const bun = resolveTrustedBunExecutable({ explicitPath: opts.bunExecutable });
+  if (bun.status !== 'found') {
+    const error = new Error(`${bun.message} Searched: ${bun.searched.join(', ') || '(none)'}`);
+    (error as Error & { code: string; details: TrustedBunResolution }).code = 'GSTACK_BUN_NOT_FOUND';
+    (error as Error & { code: string; details: TrustedBunResolution }).details = bun;
+    throw error;
+  }
   const spawnId = generateSpawnId();
   const tokenInfo = mintSkillToken({
     skillName: opts.skill.name,
@@ -263,11 +333,11 @@ export async function spawnSkill(opts: SpawnSkillOptions): Promise<SpawnSkillRes
       throw new Error(`Skill "${opts.skill.name}" missing script.ts at ${scriptPath}`);
     }
 
-    const proc = Bun.spawn(['bun', 'run', scriptPath, '--', ...opts.skillArgs], {
+    const proc = spawnProcess(bun.path, ['run', scriptPath, '--', ...opts.skillArgs], {
       cwd: opts.skill.dir,
       env,
-      stdout: 'pipe',
-      stderr: 'pipe',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      shell: false,
     });
 
     let timedOut = false;
@@ -279,7 +349,10 @@ export async function spawnSkill(opts: SpawnSkillOptions): Promise<SpawnSkillRes
     const stdoutPromise = readCapped(proc.stdout, MAX_STDOUT_BYTES);
     const stderrPromise = readCapped(proc.stderr, MAX_STDOUT_BYTES);
 
-    const exitCode = await proc.exited;
+    const exitCode = await new Promise<number>((resolve, reject) => {
+      proc.once('error', reject);
+      proc.once('close', (code) => resolve(code ?? 1));
+    });
     clearTimeout(killer);
 
     const stdoutResult = await stdoutPromise;
@@ -299,30 +372,21 @@ export async function spawnSkill(opts: SpawnSkillOptions): Promise<SpawnSkillRes
 
 interface CappedRead { text: string; truncated: boolean; }
 
-async function readCapped(stream: ReadableStream<Uint8Array> | undefined, capBytes: number): Promise<CappedRead> {
+async function readCapped(stream: NodeJS.ReadableStream | null | undefined, capBytes: number): Promise<CappedRead> {
   if (!stream) return { text: '', truncated: false };
-  const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   let truncated = false;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.length;
-      if (total > capBytes) {
-        truncated = true;
-        // Take only what fits; drop the rest of the stream (release reader).
-        const fits = value.length - (total - capBytes);
-        if (fits > 0) chunks.push(value.subarray(0, fits));
-        try { await reader.cancel(); } catch {}
-        break;
-      }
-      chunks.push(value);
+  for await (const raw of stream as AsyncIterable<Uint8Array | string>) {
+    const value = typeof raw === 'string' ? Buffer.from(raw) : raw;
+    total += value.length;
+    if (total > capBytes) {
+      truncated = true;
+      const fits = value.length - (total - capBytes);
+      if (fits > 0) chunks.push(value.subarray(0, fits));
+      break;
     }
-  } finally {
-    try { reader.releaseLock(); } catch {}
+    chunks.push(value);
   }
   const buf = Buffer.concat(chunks.map(c => Buffer.from(c)));
   return { text: buf.toString('utf-8'), truncated };
@@ -379,9 +443,8 @@ export function buildSpawnEnv(opts: BuildEnvOptions): Record<string, string> {
       const v = process.env[k];
       if (v !== undefined) out[k] = v;
     }
-    // Provide a minimal PATH so `bun` is findable. Prefer the resolved bun dir
-    // so scripts using a custom Bun install still work, but otherwise fall back
-    // to /usr/local/bin:/usr/bin:/bin.
+    // Minimal system PATH is for utilities a skill deliberately invokes. Bun is
+    // resolved from the trusted parent and launched by absolute path, never here.
     out.PATH = resolveMinimalPath();
   }
 
@@ -402,12 +465,7 @@ export function buildSpawnEnv(opts: BuildEnvOptions): Record<string, string> {
 }
 
 function resolveMinimalPath(): string {
-  // Prefer the directory bun lives in; fall back to standard system dirs.
-  const fallback = '/usr/local/bin:/usr/bin:/bin';
-  const bunPath = process.execPath;
-  if (bunPath && bunPath.includes('/bun')) {
-    const dir = path.dirname(bunPath);
-    return `${dir}:${fallback}`;
-  }
-  return fallback;
+  return process.platform === 'win32'
+    ? `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32`
+    : '/usr/local/bin:/usr/bin:/bin';
 }
