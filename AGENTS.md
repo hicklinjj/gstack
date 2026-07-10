@@ -1,12 +1,13 @@
 # gstack — AI Engineering Workflow
 
-gstack is a collection of SKILL.md files that give AI agents structured roles for
-software development. Each skill is a specialist: CEO reviewer, eng manager,
-designer, QA lead, release engineer, debugger, and more.
+gstack is a collection of source templates and generated `SKILL.md` files that give
+AI agents structured software-development roles. It supports multiple agent hosts,
+including Claude Code and OpenAI Codex. Each skill is a specialist: CEO reviewer,
+eng manager, designer, QA lead, release engineer, debugger, and more.
 
 ## Available skills
 
-Skills live in `.agents/skills/` (or `~/.claude/skills/gstack/` on Claude Code).
+Skills live in `.agents/skills/` for Codex (or `~/.claude/skills/gstack/` on Claude Code).
 Invoke them by name (e.g., `/office-hours`).
 
 ### Plan-mode reviews
@@ -37,7 +38,7 @@ Invoke them by name (e.g., `/office-hours`).
 | `/qa` | Open a real browser, find bugs, fix them, re-verify. |
 | `/qa-only` | Same methodology as /qa but report only — no code changes. |
 | `/scrape` | Pull data from a web page. First call prototypes; codified call runs in ~200ms. |
-| `/skillify` | Codify the most recent successful `/scrape` flow into a permanent browser-skill. |
+| `/skillify` | Codify the most recent successful /scrape flow into a permanent browser-skill. |
 
 ### Release + deploy
 
@@ -108,29 +109,48 @@ End-to-end walkthrough: [docs/howto-ios-testing-with-gstack.md](docs/howto-ios-t
 
 ## Build commands
 
-```bash
+```text
 bun install              # install dependencies
 bun test                 # run free tests (no API spend)
 bun run test:windows     # curated Windows-safe subset (runs on windows-latest)
-bun run build            # generate docs + compile binaries
+bun run build            # generate docs + compile binaries; currently Bash-dependent
 bun run gen:skill-docs   # regenerate SKILL.md files from templates
 bun run skill:check      # health dashboard for all skills
 ```
 
-## Platform support
+Run the tests relevant to every modification. For executable changes, consider and
+test both native Windows and Linux behavior. Some existing commands are not yet
+native-Windows compatible; see `docs/PORTING-PLAN.md`.
 
-- **macOS** + **Linux**: full test suite supported.
-- **Windows**: curated Windows-safe subset runs on `windows-latest` via the
-  `windows-free-tests` CI job. Setup script (`./setup`) requires Git Bash or
-  MSYS today; native PowerShell support is a future expansion. The `bin/gstack-paths`
-  helper resolves state roots through `CLAUDE_PLUGIN_DATA` / `GSTACK_HOME` so plugin
-  installs work on every platform.
+## Platform support and cross-platform rules
+
+- Native Windows with PowerShell and Linux are first-class targets. macOS remains
+  supported, and some iOS capabilities are intentionally macOS-only. WSL is an
+  optional Linux environment, not a baseline Windows requirement.
+- Put business logic and orchestration in TypeScript. Bash, PowerShell, and other
+  shell-specific files must remain thin optional wrappers around shared TypeScript.
+- Do not introduce Bash, Git Bash, WSL, Unix utilities, Unix filesystem paths, or
+  symlink support as baseline Windows requirements.
+- Resolve paths through cross-platform path and OS APIs. Isolate genuinely
+  platform-specific behavior behind adapters.
+- The current Windows CI lane is a curated subset. Do not interpret it as full
+  Windows parity; expand it as portable entry points replace POSIX-bound surfaces.
 
 ## Key conventions
 
-- SKILL.md files are **generated** from `.tmpl` templates. Edit the template, not the output.
-- Run `bun run gen:skill-docs --host codex` to regenerate Codex-specific output.
+- `SKILL.md` files are generated from `.tmpl` templates. Never edit generated
+  `SKILL.md` files directly; edit the template and regenerate.
+- Run `bun run gen:skill-docs --host codex` to regenerate Codex-specific output;
+  `bun run gen:skill-docs --host all` regenerates every registered host.
 - The browse binary provides headless browser access. Use `$B <command>` in skills.
+- Do not redesign the browser daemon as part of cross-platform foundation work;
+  isolate its platform-specific launch and integration behavior behind adapters.
 - Safety skills (careful, freeze, guard) use inline advisory prose — always confirm before destructive operations.
-- State paths resolve via `bin/gstack-paths` (sourced via `eval "$(...)"`). Honors `GSTACK_HOME`, `CLAUDE_PLUGIN_DATA`, `CLAUDE_PLANS_DIR`.
-- The `claude` CLI binary resolves via `browse/src/claude-bin.ts` (`Bun.which()` + `GSTACK_CLAUDE_BIN` override). Set `GSTACK_CLAUDE_BIN=wsl` plus `GSTACK_CLAUDE_BIN_ARGS='["claude"]'` to run Claude through WSL on Windows.
+- State paths currently resolve via `bin/gstack-paths` (sourced through
+  `eval "$(...)"`) and honor `GSTACK_HOME`, `CLAUDE_PLUGIN_DATA`, and
+  `CLAUDE_PLANS_DIR`. This Bash implementation is a migration target; new shared
+  path logic belongs in TypeScript.
+- The `claude` CLI resolves via `browse/src/claude-bin.ts` (`Bun.which()` plus
+  `GSTACK_CLAUDE_BIN` overrides). Optional WSL compatibility uses
+  `GSTACK_CLAUDE_BIN=wsl` with `GSTACK_CLAUDE_BIN_ARGS='["claude"]'`; it is never
+  the required native-Windows path.

@@ -1,45 +1,124 @@
-# Force LF on text files we parse with `\n`-anchored regexes (frontmatter,
-# YAML, markdown structure tests). Without this, Windows checkouts with
-# core.autocrlf=true convert these to CRLF and break tests that match
-# /^---\n...\n---/ against SKILL.md.tmpl frontmatter, etc.
-*.md         text eol=lf
-*.tmpl       text eol=lf
-*.yml        text eol=lf
-*.yaml       text eol=lf
-*.json       text eol=lf
-*.toml       text eol=lf
+# Normalize text in the repository. Explicit policies below make checkout
+# behavior independent of a contributor's core.autocrlf setting.
+* text=auto
 
-# Bash scripts must always use LF — CRLF in bash scripts produces bizarre
-# "Bad interpreter" / "command not found" errors on Linux runners.
-*.sh         text eol=lf
-*.bash       text eol=lf
+# Shared source, configuration, documentation, and POSIX wrappers use LF.
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.jsx text eol=lf
+*.md text eol=lf
+*.tmpl text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.svg text eol=lf
+*.xml text eol=lf
+*.txt text eol=lf
+*.swift text eol=lf
+/.gitattributes text eol=lf
+/.editorconfig text eol=lf
+*.sh text eol=lf
+*.bash text eol=lf
+setup text eol=lf
+connect-chrome text eol=lf
 
-# Extensionless executables (top-level setup script + bin/gstack-* helpers).
-# These are bash scripts checked into git without a `.sh` suffix. Without
-# explicit eol=lf, Windows checkout with core.autocrlf=true converts them
-# to CRLF and breaks both `\n`-anchored regex tests (test/setup-codesign.test.ts)
-# and shebang resolution if the script is ever executed on Linux.
-setup        text eol=lf
-bin/*        text eol=lf
-**/scripts/* text eol=lf
+# Known extensionless text executables. Keep this list explicit so a future
+# binary under bin/ or a scripts/ directory is not normalized as text.
+bin/chrome-cdp text eol=lf
+bin/dev-setup text eol=lf
+bin/dev-teardown text eol=lf
+bin/gstack-analytics text eol=lf
+bin/gstack-artifacts-init text eol=lf
+bin/gstack-artifacts-url text eol=lf
+bin/gstack-brain-cache text eol=lf
+bin/gstack-brain-consumer text eol=lf
+bin/gstack-brain-enqueue text eol=lf
+bin/gstack-brain-reader text eol=lf
+bin/gstack-brain-restore text eol=lf
+bin/gstack-brain-sync text eol=lf
+bin/gstack-brain-uninstall text eol=lf
+bin/gstack-builder-profile text eol=lf
+bin/gstack-codex-probe text eol=lf
+bin/gstack-codex-session-import text eol=lf
+bin/gstack-community-dashboard text eol=lf
+bin/gstack-config text eol=lf
+bin/gstack-decision-log text eol=lf
+bin/gstack-decision-search text eol=lf
+bin/gstack-detach text eol=lf
+bin/gstack-developer-profile text eol=lf
+bin/gstack-diff-scope text eol=lf
+bin/gstack-distill-apply text eol=lf
+bin/gstack-distill-free-text text eol=lf
+bin/gstack-extension text eol=lf
+bin/gstack-first-task-detect text eol=lf
+bin/gstack-gbrain-detect text eol=lf
+bin/gstack-gbrain-install text eol=lf
+bin/gstack-gbrain-mcp-verify text eol=lf
+bin/gstack-gbrain-repo-policy text eol=lf
+bin/gstack-gbrain-source-wireup text eol=lf
+bin/gstack-gbrain-supabase-provision text eol=lf
+bin/gstack-gbrain-supabase-verify text eol=lf
+bin/gstack-ios-qa-daemon text eol=lf
+bin/gstack-ios-qa-mint text eol=lf
+bin/gstack-jsonl-merge text eol=lf
+bin/gstack-learnings-log text eol=lf
+bin/gstack-learnings-search text eol=lf
+bin/gstack-model-benchmark text eol=lf
+bin/gstack-next-version text eol=lf
+bin/gstack-open-url text eol=lf
+bin/gstack-patch-names text eol=lf
+bin/gstack-paths text eol=lf
+bin/gstack-platform-detect text eol=lf
+bin/gstack-question-log text eol=lf
+bin/gstack-question-preference text eol=lf
+bin/gstack-redact text eol=lf
+bin/gstack-redact-prepush text eol=lf
+bin/gstack-relink text eol=lf
+bin/gstack-repo-mode text eol=lf
+bin/gstack-review-log text eol=lf
+bin/gstack-review-read text eol=lf
+bin/gstack-security-dashboard text eol=lf
+bin/gstack-session-kind text eol=lf
+bin/gstack-session-update text eol=lf
+bin/gstack-settings-hook text eol=lf
+bin/gstack-slug text eol=lf
+bin/gstack-specialist-stats text eol=lf
+bin/gstack-taste-update text eol=lf
+bin/gstack-team-init text eol=lf
+bin/gstack-telemetry-log text eol=lf
+bin/gstack-telemetry-sync text eol=lf
+bin/gstack-timeline-log text eol=lf
+bin/gstack-timeline-read text eol=lf
+bin/gstack-uninstall text eol=lf
+bin/gstack-update-check text eol=lf
+bin/gstack-version-bump text eol=lf
+scripts/app/gstack-browser text eol=lf
 
-# TypeScript/JavaScript: LF for portability across the bun toolchain.
-*.ts         text eol=lf
-*.tsx        text eol=lf
-*.js         text eol=lf
-*.mjs        text eol=lf
-*.cjs        text eol=lf
+# Native Windows wrappers use their conventional line endings.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=lf
 
-# Binary files — never touch.
-*.png        binary
-*.jpg        binary
-*.jpeg       binary
-*.gif        binary
-*.ico        binary
-*.pdf        binary
+# Binary assets must never be line-ending normalized.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.woff binary
+*.woff2 binary
 
-# The committed diagram-render bundle is hash-pinned (BUILD_INFO sha256);
-# a CRLF rewrite on Windows checkout would break the drift test and change
-# the content-addressed staged filename.
+# These generated bundles are content-addressed and hash checked.
 lib/diagram-render/dist/*.html text eol=lf
 lib/diagram-render/dist/*.json text eol=lf
