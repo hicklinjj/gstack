@@ -17,6 +17,7 @@ export function testSteps(mode: TestMode): OrchestrationStep[] {
     { name: "Stage 1 runtime tests", run: () => bun(["test", "test/runtime-primitives.test.ts"]) },
     { name: "Stage 2 orchestration tests", run: () => bun(["test", "test/portable-orchestration.test.ts", "test/test-free-shards.test.ts"]) },
     { name: "Stage 3 installer tests", run: () => bun(["test", "test/portable-installer.test.ts", "test/installer-security.test.ts", "test/installer-link.test.ts", "test/installer-cli.test.ts"]) },
+    { name: "Stage 4 command foundation tests", run: () => bun(["test", "test/command-foundation.test.ts", "test/gstack-command.test.ts", "test/stage4-hardening.test.ts"]) },
   ];
   if (mode === "windows") return [
     { name: "ensure browser Node bundle", run: async () => { if (!browserNodeBundleStatus().fresh) await buildBrowserNodeBundle(); } },

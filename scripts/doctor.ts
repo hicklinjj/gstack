@@ -34,6 +34,7 @@ export async function collectDoctorReport(root = ROOT): Promise<DoctorReport> {
     { name: "portable-core-build", supported: requiredReady, reasons: requiredReady ? [] : ["required prerequisite missing"] },
     { name: "native-windows-tests", supported: requiredReady && bundle.exists && bundle.fresh, reasons: requiredReady && bundle.exists && bundle.fresh ? [] : [bundle.reason ?? "required prerequisite missing"] },
     { name: "portable-installer", supported: findings.some(f => f.name === "Bun" && f.available), reasons: findings.some(f => f.name === "Bun" && f.available) ? [] : ["Bun is required"] },
+    { name: "portable-command-foundation", supported: true, reasons: [] },
     { name: "release-packaging", supported: false, reasons: ["deferred platform-specific capability"] },
   ];
   return { repositoryRoot: root, platform: platformDiagnostic(capabilities), findings, capabilities };

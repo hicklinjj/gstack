@@ -112,6 +112,7 @@ End-to-end walkthrough: [docs/howto-ios-testing-with-gstack.md](docs/howto-ios-t
 ```text
 bun install              # install dependencies
 bun run doctor           # report prerequisites and portable capabilities
+bun run gstack -- paths --json  # canonical portable command entry point
 bun run install:gstack -- --host all --dry-run  # canonical portable installer
 bun run uninstall:gstack -- --host codex --scope user  # ownership-safe removal
 bun run test:static      # fast Stage 1/2 unit validation
@@ -145,6 +146,9 @@ native-Windows compatible; see `docs/PORTING-PLAN.md`.
 - Build and test command contracts are documented in `docs/portable-build.md`.
 - Portable installation, repair, manifest ownership, and removal are documented
   in `docs/portable-install.md`. Root `setup` is the legacy compatibility path.
+- Command-layer paths, configuration diagnostics, logging, locks, dispatch, and
+  legacy `gstack-paths` compatibility are documented in
+  `docs/portable-command-foundation.md`.
 
 ## Key conventions
 

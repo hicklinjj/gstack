@@ -90,3 +90,7 @@ state, but it is never selected for newly created state.
 Later stages will consume these helpers when TypeScript entry points replace the
 build/test orchestration, installer and host adapters, `bin/` commands, and the
 browser's surrounding platform boundaries.
+Stage 4 extends this policy with typed logs, locks, temporary work, plans,
+projects, sessions, browser, and installer paths. Persistent overrides must be
+absolute and never fall back to the current directory. See
+`docs/portable-command-foundation.md` for the complete precedence table.

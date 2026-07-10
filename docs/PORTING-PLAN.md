@@ -1,5 +1,14 @@
 # Cross-platform porting plan
 
+## Stage 4: command-layer foundation
+
+`bun run gstack` now provides an allowlisted shell-neutral dispatcher. Shared
+TypeScript modules define path/state policy, configuration diagnostics,
+structured logging, and minimal ownership-checked locks. `bin/gstack-paths` is
+a thin Bash compatibility wrapper; all policy and escaping live in TypeScript.
+Downstream `bin/` commands remain deferred. See
+`docs/portable-command-foundation.md`.
+
 ## Stage 3: portable installer and host adapters
 
 The canonical static installer is now `bun run install:gstack`, with explicit

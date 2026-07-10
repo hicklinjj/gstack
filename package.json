@@ -41,6 +41,7 @@
     "test:gemini:all": "EVALS=1 EVALS_ALL=1 bun test test/gemini-e2e.test.ts",
     "skill:check": "bun run scripts/skill-check.ts",
     "doctor": "bun run scripts/doctor.ts",
+    "gstack": "bun run scripts/gstack.ts",
     "install:gstack": "bun run scripts/install-gstack.ts",
     "uninstall:gstack": "bun run scripts/install-gstack.ts --uninstall",
     "dev:skill": "bun run scripts/dev-skill.ts",

@@ -12,7 +12,7 @@ export interface PathContext {
   allowCurrentDirectoryFallback?: boolean;
 }
 
-export type PersistentPathKind = "state" | "cache" | "config";
+export type PersistentPathKind = "state" | "cache" | "config" | "logs" | "locks";
 
 export class PathResolutionError extends Error {
   readonly code = "GSTACK_PATH_UNRESOLVED";
@@ -37,6 +37,24 @@ function ctx(input: PathContext = {}) {
 
 function envValue(name: string, context: ReturnType<typeof ctx>): string | undefined {
   return optionalEnv(name, context.env, {}, context.platform);
+}
+
+function explicitEnv(name: string, c: ReturnType<typeof ctx>): string | undefined {
+  const matches = Object.keys(c.env).filter((key) => c.platform === "win32" ? key.toLowerCase() === name.toLowerCase() : key === name).sort();
+  if (matches.length === 0) return undefined;
+  const values = matches.map((key) => c.env[key]);
+  const distinct = new Set(values);
+  if (distinct.size > 1) throw new PathResolutionError("state", `Conflicting case variants of ${name}`);
+  return values[0];
+}
+
+function absoluteOverride(name: string, kind: PersistentPathKind, c: ReturnType<typeof ctx>): string | null {
+  const raw = explicitEnv(name, c);
+  if (raw === undefined) return null;
+  const value = raw.trim();
+  if (!value) throw new PathResolutionError(kind, `${name} must not be empty`);
+  if (!c.path.isAbsolute(value) || /^[A-Za-z]:[^\\/]/.test(value)) throw new PathResolutionError(kind, `${name} must be an absolute path`);
+  return c.path.normalize(value);
 }
 
 export function userHome(input: PathContext = {}): string | null {
@@ -71,7 +89,7 @@ function persistentFallback(kind: PersistentPathKind, c: ReturnType<typeof ctx>,
 
 export function gstackStateDirectory(input: PathContext = {}): string {
   const c = ctx(input);
-  const override = envValue("GSTACK_HOME", c);
+  const override = absoluteOverride("GSTACK_STATE_ROOT", "state", c) ?? absoluteOverride("GSTACK_HOME", "state", c) ?? absoluteOverride("GSTACK_STATE_DIR", "state", c);
   if (override) return c.path.normalize(override);
   if (c.platform === "win32") {
     const local = envValue("LOCALAPPDATA", c);
@@ -81,9 +99,20 @@ export function gstackStateDirectory(input: PathContext = {}): string {
   return xdg ? c.path.join(xdg, "gstack") : persistentFallback("state", c, ".local", "state", "gstack");
 }
 
+export function stateOverrideDiagnostics(input: PathContext = {}): string[] {
+  const c = ctx(input);
+  const names = ["GSTACK_STATE_ROOT", "GSTACK_HOME", "GSTACK_STATE_DIR"] as const;
+  const set = names.filter((name) => explicitEnv(name, c) !== undefined);
+  if (set.length < 2) return [];
+  const normalized = set.map((name) => absoluteOverride(name, "state", c));
+  return new Set(normalized).size > 1
+    ? [`Conflicting state overrides are set; using ${set[0]} by documented precedence (${set.slice(1).join(", ")} ignored)`]
+    : [];
+}
+
 export function gstackCacheDirectory(input: PathContext = {}): string {
   const c = ctx(input);
-  const override = envValue("GSTACK_CACHE_DIR", c);
+  const override = absoluteOverride("GSTACK_CACHE_DIR", "cache", c);
   if (override) return c.path.normalize(override);
   if (c.platform === "win32") {
     const local = envValue("LOCALAPPDATA", c);
@@ -95,7 +124,7 @@ export function gstackCacheDirectory(input: PathContext = {}): string {
 
 export function gstackConfigDirectory(input: PathContext = {}): string {
   const c = ctx(input);
-  const override = envValue("GSTACK_CONFIG_DIR", c);
+  const override = absoluteOverride("GSTACK_CONFIG_DIR", "config", c);
   if (override) return c.path.normalize(override);
   if (c.platform === "win32") {
     const roaming = envValue("APPDATA", c);
@@ -104,6 +133,16 @@ export function gstackConfigDirectory(input: PathContext = {}): string {
   const xdg = envValue("XDG_CONFIG_HOME", c);
   return xdg ? c.path.join(xdg, "gstack") : persistentFallback("config", c, ".config", "gstack");
 }
+
+export function gstackLogsDirectory(input: PathContext = {}): string { const c = ctx(input); return absoluteOverride("GSTACK_LOG_DIR", "logs", c) ?? c.path.join(gstackStateDirectory(c), "logs"); }
+export function gstackLocksDirectory(input: PathContext = {}): string { const c = ctx(input); return absoluteOverride("GSTACK_LOCK_DIR", "locks", c) ?? c.path.join(gstackStateDirectory(c), "locks"); }
+export function gstackTemporaryWorkingDirectory(input: PathContext = {}): string { const c = ctx(input); const raw = explicitEnv("GSTACK_TMP_DIR", c); if (raw !== undefined) { const value = raw.trim(); if (!value || !c.path.isAbsolute(value)) throw new PathResolutionError("temporary", "GSTACK_TMP_DIR must be a non-empty absolute path"); return c.path.normalize(value); } return c.path.join(temporaryDirectory(c), "gstack"); }
+
+/** Legacy Claude plan-mode compatibility only. Never use this for generic gstack state. */
+export function claudePlanModeDirectory(input: PathContext = {}): string { const c = ctx(input); const raw = explicitEnv("GSTACK_PLAN_DIR", c) ?? explicitEnv("CLAUDE_PLANS_DIR", c); if (raw !== undefined) { const value = raw.trim(); if (!value || !c.path.isAbsolute(value)) throw new PathResolutionError("state", "Claude plan directory override must be a non-empty absolute path"); return c.path.normalize(value); } const home = userHome(c); if (!home) throw new PathResolutionError("state", "Cannot resolve Claude plan-mode compatibility directory without an override or user home"); return c.path.join(home, ".claude", "plans"); }
+
+export interface GstackPathPolicy { state: string; cache: string; config: string; logs: string; locks: string; temporary: string; projects: string; sessions: string; browser: string; installer: string; diagnostics: string[] }
+export function resolveGstackPathPolicy(input: PathContext = {}): GstackPathPolicy { const c = ctx(input); const state = gstackStateDirectory(c); return { state, cache: gstackCacheDirectory(c), config: gstackConfigDirectory(c), logs: gstackLogsDirectory(c), locks: gstackLocksDirectory(c), temporary: gstackTemporaryWorkingDirectory(c), projects: c.path.join(state, "projects"), sessions: c.path.join(state, "sessions"), browser: c.path.join(state, "browser"), installer: c.path.join(state, "installer"), diagnostics: stateOverrideDiagnostics(c) }; }
 
 /**
  * Read-only compatibility discovery for state created by the legacy Claude
